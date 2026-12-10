@@ -121,6 +121,7 @@ import com.example.ui.components.SmokedCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TopBarQrPwaActionButton
 import com.example.ui.components.TopInstalledPwaQrStrip
+import com.example.ui.components.pulsingButtonGlow
 import com.example.ui.components.resolveDishDrawable
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
@@ -147,9 +148,11 @@ private data class GuestNavDest(
 fun GuestCustomerShell(
     cartQuantities: Map<String, Int>,
     activeTableLabel: String? = null,
+    staffPortalRequested: Boolean = false,
     onSelectTable: (String?) -> Unit = {},
     onIncrementCart: (String) -> Unit,
     onDecrementCart: (String) -> Unit,
+    onOpenOfflinePos: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -157,7 +160,7 @@ fun GuestCustomerShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var selectedTab by remember { mutableStateOf("guest_menu") }
+    var selectedTab by remember { mutableStateOf(if (staffPortalRequested) "guest_account" else "guest_menu") }
     var isSigningIn by remember { mutableStateOf(false) }
     var lastAuthError by remember { mutableStateOf<String?>(null) }
     var showGuestCheckoutSheet by remember { mutableStateOf(false) }
@@ -166,6 +169,13 @@ fun GuestCustomerShell(
     var showPwaQrModal by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showScreenshotsGallery by remember { mutableStateOf(false) }
+
+    LaunchedEffect(staffPortalRequested) {
+        if (staffPortalRequested) {
+            selectedTab = "guest_account"
+            snackbarHostState.showSnackbar("Staff Link active: Sign in with Google to open your Oak & Smoke Staff App.")
+        }
+    }
 
     // Silent auto sign-in for returning Google users (never blocks guest browsing)
     LaunchedEffect(Unit) {
@@ -255,6 +265,7 @@ fun GuestCustomerShell(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .padding(end = 10.dp)
+                                .pulsingButtonGlow(enabled = !isSigningIn)
                                 .testTag("guest_topbar_sign_in_btn")
                         ) {
                             if (isSigningIn) {
@@ -375,6 +386,7 @@ fun GuestCustomerShell(
                                 onDecrementCart = onDecrementCart,
                                 onOpenCheckout = { showGuestCheckoutSheet = true },
                                 onOpenQrModal = { showPwaQrModal = true },
+                                onOpenOfflinePos = onOpenOfflinePos,
                                 onRequestSignIn = { launchGoogleSignIn() }
                             )
                             "guest_tables" -> GuestTablesPreviewTab(
@@ -550,6 +562,7 @@ private fun GuestMenuTab(
     onDecrementCart: (String) -> Unit,
     onOpenCheckout: () -> Unit,
     onOpenQrModal: () -> Unit,
+    onOpenOfflinePos: () -> Unit,
     onRequestSignIn: () -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf("ALL") }
@@ -778,6 +791,19 @@ private fun GuestMenuTab(
                             ) {
                                 Text("1-Tap Sign In", color = SmokedAmber, style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOfflinePos,
+                            border = BorderStroke(1.dp, TandoorCopper),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("guest_open_offline_pos_btn")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, tint = TandoorCopper, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Offline Staff POS (Zero-Internet Mode)", color = TandoorCopper, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

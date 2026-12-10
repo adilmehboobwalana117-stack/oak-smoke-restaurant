@@ -37,19 +37,29 @@ import java.io.FileOutputStream
 
 enum class AppDownloadTarget(val label: String, val url: String, val description: String) {
     PUBLIC_DOWNLOAD(
-        label = "Public App",
+        label = "Android & iOS",
+        url = AppPwaQrService.UNIVERSAL_DOWNLOAD_URL,
+        description = "One universal 1-click QR code for both Android & iPhone (iOS). Auto-detects the device for instant download & install."
+    ),
+    ANDROID_PLAY(
+        label = "Android",
         url = AppPwaQrService.ANDROID_PLAY_URL,
-        description = "Anyone can scan this QR code with their phone camera to download and install Oak & Smoke immediately (uses custom public link if set by Owner, otherwise Google Play)."
+        description = "Direct 1-click Google Play Store link for Android smartphones & tablets."
+    ),
+    IOS_APP(
+        label = "iOS",
+        url = AppPwaQrService.IOS_DOWNLOAD_URL,
+        description = "1-click iPhone & iPad install link (uses custom App Store URL if set by Owner, otherwise instant iOS Web App install)."
     ),
     WEB_PWA(
-        label = "PC & Web App",
-        url = AppPwaQrService.PWA_APP_URL,
-        description = "Open on Windows, Mac, Chromebook, or Mobile browser & tap 'Install App' to run Oak & Smoke as a standalone PC & Web App with offline support."
+        label = "PC & Web",
+        url = AppPwaQrService.PWA_DIRECT_APP_URL,
+        description = "Open on Windows, Mac, or Chromebook & click 'Install App' to run Oak & Smoke as a standalone offline PC & Web App."
     ),
-    PLAY_TESTER(
-        label = "Tester Opt-In",
-        url = AppPwaQrService.PLAY_TESTER_URL,
-        description = "Google Play Closed/Internal Testing opt-in page. Testers can join here before installing pre-release updates."
+    STAFF_PORTAL(
+        label = "Staff App",
+        url = AppPwaQrService.STAFF_PORTAL_URL,
+        description = "Public link & QR code for Staff & Riders. Scans straight into Oak & Smoke Staff Workspace (Android, iOS & PC) with Staff ID login."
     )
 }
 
@@ -57,6 +67,21 @@ object AppPwaQrService {
 
     const val PWA_APP_URL: String =
         "https://ais-pre-rhal5qnhshjimdwqb2v4io-756142993760.asia-southeast1.run.app"
+
+    const val UNIVERSAL_DOWNLOAD_URL: String =
+        "$PWA_APP_URL/download.html"
+
+    const val STAFF_PORTAL_URL: String =
+        "$PWA_APP_URL/download.html?portal=staff"
+
+    const val STAFF_DEEP_LINK: String =
+        "oaksmoke://staff"
+
+    const val IOS_DOWNLOAD_URL: String =
+        "$PWA_APP_URL/download.html?platform=ios"
+
+    const val PWA_DIRECT_APP_URL: String =
+        "$PWA_APP_URL/app.html"
 
     val PLAY_TESTER_URL: String =
         "https://play.google.com/apps/testing/${BuildConfig.APPLICATION_ID}"
@@ -67,6 +92,7 @@ object AppPwaQrService {
     private const val PREFS_NAME = "oak_smoke_pwa_prefs"
     private const val KEY_PWA_ACTION_TAKEN = "pwa_action_taken"
     private const val KEY_CUSTOM_PUBLIC_DOWNLOAD_URL = "custom_public_download_url"
+    private const val KEY_CUSTOM_IOS_DOWNLOAD_URL = "custom_ios_download_url"
 
     fun isValidHttpsUrl(url: String): Boolean {
         val trimmed = url.trim()
@@ -89,22 +115,57 @@ object AppPwaQrService {
         return if (isValidHttpsUrl(stored)) stored else ""
     }
 
+    fun cacheIosDownloadUrl(context: Context, url: String) {
+        val cleaned = url.trim()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CUSTOM_IOS_DOWNLOAD_URL, if (isValidHttpsUrl(cleaned)) cleaned else "")
+            .apply()
+    }
+
+    fun getCachedIosDownloadUrl(context: Context): String {
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CUSTOM_IOS_DOWNLOAD_URL, "")
+            .orEmpty()
+            .trim()
+        return if (isValidHttpsUrl(stored)) stored else ""
+    }
+
     fun resolveTargetUrl(
         context: Context,
         target: AppDownloadTarget,
         configPublicUrl: String = ""
     ): String {
+        val liveConfigUrl = configPublicUrl.trim()
+        val cachedPublic = getCachedPublicDownloadUrl(context)
+        val cachedIos = getCachedIosDownloadUrl(context)
         return when (target) {
             AppDownloadTarget.PUBLIC_DOWNLOAD -> {
-                val liveConfigUrl = configPublicUrl.trim()
-                when {
+                val overrideUrl = when {
                     isValidHttpsUrl(liveConfigUrl) -> liveConfigUrl
-                    getCachedPublicDownloadUrl(context).isNotBlank() -> getCachedPublicDownloadUrl(context)
-                    else -> ANDROID_PLAY_URL
+                    cachedPublic.isNotBlank() -> cachedPublic
+                    else -> ""
+                }
+                when {
+                    overrideUrl.isNotBlank() -> overrideUrl
+                    cachedIos.isNotBlank() -> "$UNIVERSAL_DOWNLOAD_URL?ios=${Uri.encode(cachedIos)}"
+                    else -> UNIVERSAL_DOWNLOAD_URL
                 }
             }
-            AppDownloadTarget.WEB_PWA -> PWA_APP_URL
-            AppDownloadTarget.PLAY_TESTER -> PLAY_TESTER_URL
+            AppDownloadTarget.ANDROID_PLAY -> {
+                val playOverride = listOf(liveConfigUrl, cachedPublic).firstOrNull {
+                    isValidHttpsUrl(it) && it.contains("play.google.com", ignoreCase = true)
+                }
+                playOverride ?: ANDROID_PLAY_URL
+            }
+            AppDownloadTarget.IOS_APP -> {
+                if (cachedIos.isNotBlank()) cachedIos else IOS_DOWNLOAD_URL
+            }
+            AppDownloadTarget.WEB_PWA -> PWA_DIRECT_APP_URL
+            AppDownloadTarget.STAFF_PORTAL -> {
+                if (cachedIos.isNotBlank()) "$STAFF_PORTAL_URL&ios=${Uri.encode(cachedIos)}"
+                else STAFF_PORTAL_URL
+            }
         }
     }
 
@@ -234,15 +295,47 @@ object AppPwaQrService {
         }
     }
 
-    fun shareAppLink(context: Context, url: String = PWA_APP_URL): Result<Unit> {
+    fun shareAppLink(
+        context: Context,
+        url: String = UNIVERSAL_DOWNLOAD_URL,
+        androidUrl: String = ANDROID_PLAY_URL,
+        iosUrl: String = getCachedIosDownloadUrl(context).ifBlank { IOS_DOWNLOAD_URL }
+    ): Result<Unit> {
         return try {
-            val shareText = "Order fresh Karahi, Smoked BBQ & Platters from Oak & Smoke Restaurant Hasilpur! Open or install our Web PWA App here:\n$url"
+            val isStaffLink = url.contains("portal=staff", ignoreCase = true)
+            val shareText = buildString {
+                if (isStaffLink) {
+                    appendLine("Oak & Smoke Restaurant Hasilpur — Staff & Rider App Access")
+                    appendLine()
+                    appendLine("Open Staff App (Android, iOS & PC):")
+                    appendLine(url)
+                    appendLine()
+                    appendLine("Sign in with Google and enter your Staff ID & Passcode assigned by the Owner.")
+                } else {
+                    appendLine("Order fresh Karahi, Smoked BBQ & Platters from Oak & Smoke Restaurant Hasilpur!")
+                    appendLine()
+                    appendLine("1-Click Download (Android & iOS):")
+                    appendLine(url)
+                    if (androidUrl != url) {
+                        appendLine()
+                        appendLine("Android (Google Play): $androidUrl")
+                    }
+                    if (iosUrl != url) {
+                        appendLine("iPhone / iPad (iOS): $iosUrl")
+                    }
+                }
+            }.trim()
+            val subject = if (isStaffLink) {
+                "Oak & Smoke Staff & Rider App Link"
+            } else {
+                "Download Oak & Smoke App (Android & iOS)"
+            }
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Oak & Smoke Restaurant Hasilpur App")
+                putExtra(Intent.EXTRA_SUBJECT, subject)
                 putExtra(Intent.EXTRA_TEXT, shareText)
             }
-            val chooser = Intent.createChooser(sendIntent, "Share Oak & Smoke App").apply {
+            val chooser = Intent.createChooser(sendIntent, subject).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
@@ -364,7 +457,7 @@ object AppPwaQrService {
                 val cx = pageWidth / 2f
                 canvas.drawText("OAK & SMOKE", cx, 68f, titlePaint)
                 canvas.drawText("RESTAURANT HASILPUR · KARAHI & SMOKED BBQ", cx, 90f, subtitlePaint)
-                canvas.drawText("SCAN QR TO DOWNLOAD & OPEN $targetLabel", cx, 116f, bodyPaint)
+                canvas.drawText("SCAN FOR 1-CLICK APP DOWNLOAD ($targetLabel)", cx, 116f, bodyPaint)
 
                 val qrSize = 260
                 val left = (pageWidth - qrSize) / 2
@@ -381,8 +474,8 @@ object AppPwaQrService {
                 )
                 canvas.drawBitmap(qrBitmap, null, Rect(left, top, left + qrSize, top + qrSize), null)
 
-                canvas.drawText("Digital Menu · Cash on Delivery · Table Booking · Loyalty Points", cx, 444f, bodyPaint)
-                canvas.drawText("Open in Chrome/Safari & tap 'Install App' for instant access", cx, 466f, bodyPaint)
+                canvas.drawText("Android & iPhone (iOS) 1-Click Install · Menu · COD · Tables", cx, 444f, bodyPaint)
+                canvas.drawText("Point Android or iOS Camera — Auto-Detects Your Phone", cx, 466f, bodyPaint)
 
                 val trimmedUrl = if (url.length > 58) url.take(58) + "..." else url
                 canvas.drawText(trimmedUrl, cx, 505f, urlPaint)

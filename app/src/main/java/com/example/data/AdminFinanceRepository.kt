@@ -281,6 +281,14 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         cartLines: List<CartLine>,
         staffId: String,
         notes: String,
+        discountPkr: Long = 0L,
+        discountLabel: String = "",
+        deliveryFeePkr: Long = 0L,
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         isOnline: Boolean = true
     ): Result<StaffOrderSubmission> {
         var path = "orders"
@@ -299,6 +307,17 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             }
 
             val subtotal = cartLines.sumOf { it.unitPricePkr * it.quantity }
+            val safeDiscount = discountPkr.coerceIn(0L, subtotal)
+            val safeDelivery = deliveryFeePkr.coerceIn(0L, 50000L)
+            val safeServicePct = serviceChargePercent.coerceIn(0L, 30L)
+            val safeService = serviceChargePkr.coerceIn(0L, 200000L)
+            val safeTaxPct = taxPercent.coerceIn(0L, 50L)
+            val safeTax = taxPkr.coerceIn(0L, 500000L)
+            val cleanTaxLabel = if (safeTax > 0L || safeTaxPct > 0L) taxLabel.trim().ifBlank { "GST" }.take(40) else ""
+            val total = (subtotal - safeDiscount + safeTax + safeService + safeDelivery).coerceAtLeast(0L)
+            val cleanDiscountLabel = if (safeDiscount > 0L) {
+                discountLabel.trim().ifBlank { "Counter Discount" }.take(60)
+            } else ""
             val itemCount = cartLines.sumOf { it.quantity }.toLong().coerceIn(1L, 100L)
             val summary = cartLines.joinToString(", ") { "${it.quantity}x ${it.displayNameWithVariety()}" }.take(1000)
             val detail = encodeOrderLines(cartLines)
@@ -341,8 +360,16 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "itemCount" to itemCount,
                     "subtotalPkr" to subtotal,
                     "loyaltyPointsRedeemed" to 0L,
-                    "discountPkr" to 0L,
-                    "totalPkr" to subtotal,
+                    "discountPkr" to safeDiscount,
+                    "discountLabel" to cleanDiscountLabel,
+                    "promoCode" to "",
+                    "deliveryFeePkr" to safeDelivery,
+                    "serviceChargePercent" to safeServicePct,
+                    "serviceChargePkr" to safeService,
+                    "taxLabel" to cleanTaxLabel,
+                    "taxPercent" to safeTaxPct,
+                    "taxPkr" to safeTax,
+                    "totalPkr" to total,
                     "paymentMethod" to paymentMethod,
                     "status" to OrderStatus.GRILLING.name,
                     "handledByStaffId" to cleanStaffId,
@@ -385,8 +412,16 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 itemCount = itemCount,
                 subtotalPkr = subtotal,
                 loyaltyPointsRedeemed = 0L,
-                discountPkr = 0L,
-                totalPkr = subtotal,
+                discountPkr = safeDiscount,
+                discountLabel = cleanDiscountLabel,
+                promoCode = "",
+                deliveryFeePkr = safeDelivery,
+                serviceChargePercent = safeServicePct,
+                serviceChargePkr = safeService,
+                taxLabel = cleanTaxLabel,
+                taxPercent = safeTaxPct,
+                taxPkr = safeTax,
+                totalPkr = total,
                 paymentMethod = paymentMethod,
                 status = OrderStatus.GRILLING.name,
                 handledByStaffId = cleanStaffId,
@@ -411,6 +446,9 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         staffId: String,
         staffDocId: String,
         earnPer100Pkr: Long,
+        loyaltyEnabled: Boolean = true,
+        minOrderForLoyaltyPkr: Long = 500L,
+        staffLoyaltyPerOrder: Long = 2L,
         riderName: String = "",
         riderPhone: String = "",
         isOnline: Boolean = true
@@ -431,8 +469,14 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             }
 
             val isCodDelivery = order.orderType == OrderType.COD_DELIVERY.name
-            val isCustomerOnlineOrder = isCodDelivery && order.userId != uid
-            val earnedPts = if (nextStatus == OrderStatus.DELIVERED && isCustomerOnlineOrder && earnPer100Pkr > 0L) {
+            val isCustomerOrder = order.userId.isNotBlank() && order.userId != uid
+            val earnedPts = if (
+                nextStatus == OrderStatus.DELIVERED &&
+                loyaltyEnabled &&
+                isCustomerOrder &&
+                earnPer100Pkr > 0L &&
+                order.totalPkr >= minOrderForLoyaltyPkr
+            ) {
                 (order.totalPkr / 100L) * earnPer100Pkr
             } else 0L
 
@@ -495,7 +539,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             }
             val syncedOnline = awaitWriteSupportingOffline(batch.commit(), isOnline)
 
-            // Award customer loyalty points & increment staff/rider handled orders on DELIVERED
+            // Award customer loyalty points & increment staff/rider handled orders + staff bonus loyalty on DELIVERED
             if (nextStatus == OrderStatus.DELIVERED) {
                 if (earnedPts > 0L && order.userId.isNotBlank()) {
                     try {
@@ -514,13 +558,15 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 }
                 if (staffDocId.isNotBlank()) {
                     try {
+                        val staffUpdates = mutableMapOf<String, Any>(
+                            "ordersHandledCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (loyaltyEnabled && staffLoyaltyPerOrder > 0L) {
+                            staffUpdates["loyaltyPoints"] = FieldValue.increment(staffLoyaltyPerOrder.coerceIn(1L, 100L))
+                        }
                         awaitWriteSupportingOffline(
-                            db.collection("staffMembers").document(staffDocId).update(
-                                mapOf(
-                                    "ordersHandledCount" to FieldValue.increment(1L),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ),
+                            db.collection("staffMembers").document(staffDocId).update(staffUpdates),
                             isOnline
                         )
                     } catch (e: Exception) {
@@ -668,6 +714,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         pricePkr: Long,
         varieties: List<DishVariety> = emptyList(),
         imageKey: String,
+        photoBase64: String = "",
         dailySpecial: Boolean,
         available: Boolean,
         spiceLevel: SpiceLevel,
@@ -683,6 +730,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             val effectivePrice = cleanVarieties.firstOrNull()?.pricePkr ?: pricePkr
             require(effectivePrice in 50L..250000L) { "Price must be between Rs. 50 and Rs. 250,000." }
             val encodedVarieties = encodeDishVarieties(cleanVarieties)
+            val cleanPhoto = photoBase64.trim().take(215000)
             if (existingId.isNullOrBlank()) {
                 val ref = db.collection("menuItems").document()
                 path = ref.path
@@ -695,6 +743,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "pricePkr" to effectivePrice,
                         "varietiesDetail" to encodedVarieties,
                         "imageKey" to imageKey.ifBlank { "karahi" }.take(60),
+                        "photoBase64" to cleanPhoto,
                         "dailySpecial" to dailySpecial,
                         "available" to available,
                         "spiceLevel" to spiceLevel.name,
@@ -713,6 +762,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "pricePkr" to effectivePrice,
                         "varietiesDetail" to encodedVarieties,
                         "imageKey" to imageKey.ifBlank { "karahi" }.take(60),
+                        "photoBase64" to cleanPhoto,
                         "dailySpecial" to dailySpecial,
                         "available" to available,
                         "spiceLevel" to spiceLevel.name,
@@ -827,7 +877,13 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         loyaltyPoints: Long,
         active: Boolean,
         phone: String = "",
-        vehicleInfo: String = ""
+        vehicleInfo: String = "",
+        dailyWagePkr: Long = 0L,
+        salaryCycle: SalaryCycle = SalaryCycle.MONTHLY,
+        cnicNumber: String = "",
+        profilePhotoBase64: String = "",
+        cnicFrontPhotoBase64: String = "",
+        cnicBackPhotoBase64: String = ""
     ): Result<Unit> {
         var path = "staffMembers"
         return try {
@@ -838,10 +894,17 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             val validTier = if (roleTier == UserRoleTier.CUSTOMER) UserRoleTier.STAFF else roleTier
             val cleanPhone = phone.trim().take(30)
             val cleanVehicle = vehicleInfo.trim().take(80)
+            val formattedCnic = formatPakistaniCnic(cnicNumber)
+            val cleanProfilePhoto = profilePhotoBase64.trim().take(215000)
+            val cleanCnicFront = cnicFrontPhotoBase64.trim().take(215000)
+            val cleanCnicBack = cnicBackPhotoBase64.trim().take(215000)
 
             val batch = db.batch()
             if (existing == null) {
                 require(newPasscode.trim().length >= 4) { "Passcode must be at least 4 characters." }
+                require(isValidPakistaniCnic(formattedCnic)) { "Valid 13-digit CNIC ID number is required (e.g. 31203-1234567-1)." }
+                require(cleanProfilePhoto.isNotBlank()) { "Staff profile photo is required." }
+                require(cleanCnicFront.isNotBlank()) { "CNIC front photo is required." }
                 val docRef = db.collection("staffMembers").document()
                 val credHash = computeStaffCredHash(cleanStaffId, newPasscode)
                 path = docRef.path
@@ -854,12 +917,18 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "credHash" to credHash,
                         "linkedUid" to "",
                         "monthlySalaryPkr" to monthlySalaryPkr.coerceIn(0L, 5000000L),
+                        "dailyWagePkr" to dailyWagePkr.coerceIn(0L, 500000L),
+                        "salaryCycle" to salaryCycle.name,
                         "salaryStatus" to "PENDING",
                         "loyaltyPoints" to loyaltyPoints.coerceIn(0L, 1000000L),
                         "shiftSummary" to shiftSummary.trim().ifBlank { "Evening 4 PM - 12 AM" }.take(120),
                         "scheduleDays" to scheduleDays.trim().ifBlank { "Mon - Sat" }.take(160),
                         "ordersHandledCount" to 0L,
                         "phone" to cleanPhone,
+                        "cnicNumber" to formattedCnic,
+                        "profilePhotoBase64" to cleanProfilePhoto,
+                        "cnicFrontPhotoBase64" to cleanCnicFront,
+                        "cnicBackPhotoBase64" to cleanCnicBack,
                         "vehicleInfo" to cleanVehicle,
                         "active" to active,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -896,10 +965,16 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "roleTier" to validTier.name,
                         "credHash" to newHash,
                         "monthlySalaryPkr" to monthlySalaryPkr.coerceIn(0L, 5000000L),
+                        "dailyWagePkr" to dailyWagePkr.coerceIn(0L, 500000L),
+                        "salaryCycle" to salaryCycle.name,
                         "shiftSummary" to shiftSummary.trim().take(120),
                         "scheduleDays" to scheduleDays.trim().take(160),
                         "loyaltyPoints" to loyaltyPoints.coerceIn(0L, 1000000L),
                         "phone" to cleanPhone,
+                        "cnicNumber" to formattedCnic.ifBlank { existing.cnicNumber },
+                        "profilePhotoBase64" to cleanProfilePhoto.ifBlank { existing.profilePhotoBase64 },
+                        "cnicFrontPhotoBase64" to cleanCnicFront.ifBlank { existing.cnicFrontPhotoBase64 },
+                        "cnicBackPhotoBase64" to cleanCnicBack.ifBlank { existing.cnicBackPhotoBase64 },
                         "vehicleInfo" to cleanVehicle,
                         "active" to active,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1090,8 +1165,15 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         title: String,
         category: ExpenseCategory,
         amountPkr: Long,
-        notes: String
-    ): Result<Unit> {
+        notes: String,
+        vendorName: String = "",
+        vendorPhone: String = "",
+        invoiceNumber: String = "",
+        paymentStatus: ExpensePaymentStatus = ExpensePaymentStatus.PAID,
+        dateKey: String = todayDateKey(),
+        monthKey: String = currentMonthKey(),
+        isOnline: Boolean = true
+    ): Result<Boolean> {
         var path = "expenses"
         return try {
             val uid = requireUserId()
@@ -1099,16 +1181,42 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             require(amountPkr in 1L..10000000L) { "Enter a valid PKR amount." }
             val ref = db.collection("expenses").document()
             path = ref.path
-            ref.set(
+            val synced = awaitWriteSupportingOffline(
+                ref.set(
+                    mapOf(
+                        "title" to title.trim().take(100),
+                        "category" to category.name,
+                        "amountPkr" to amountPkr,
+                        "dateKey" to dateKey.take(10),
+                        "monthKey" to monthKey.take(7),
+                        "vendorName" to vendorName.trim().take(80),
+                        "vendorPhone" to vendorPhone.trim().take(30),
+                        "invoiceNumber" to invoiceNumber.trim().take(40),
+                        "paymentStatus" to paymentStatus.name,
+                        "notes" to notes.trim().take(300),
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ),
+                isOnline
+            )
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateExpensePaymentStatus(expenseId: String, status: ExpensePaymentStatus): Result<Unit> {
+        val path = "expenses/$expenseId"
+        return try {
+            requireUserId()
+            db.collection("expenses").document(expenseId).update(
                 mapOf(
-                    "title" to title.trim().take(100),
-                    "category" to category.name,
-                    "amountPkr" to amountPkr,
-                    "dateKey" to todayDateKey(),
-                    "monthKey" to currentMonthKey(),
-                    "notes" to notes.trim().take(300),
-                    "recordedByUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "paymentStatus" to status.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1116,7 +1224,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1434,7 +1542,8 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
 
     suspend fun addMenuCategory(
         displayLabel: String,
-        displayOrder: Long
+        displayOrder: Long,
+        photoBase64: String = ""
     ): Result<String> {
         var path = "menuCategories"
         return try {
@@ -1443,6 +1552,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             require(cleanLabel.length in 2..40) { "Category name must be 2–40 characters." }
             val code = normalizeCategoryCode(cleanLabel)
             require(code.length in 2..40) { "Use letters or numbers for the category name." }
+            val cleanPhoto = photoBase64.trim().take(215000)
             val docId = "cat_${code.lowercase(Locale.US)}"
             path = "menuCategories/$docId"
             val docRef = db.collection("menuCategories").document(docId)
@@ -1452,6 +1562,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     mapOf(
                         "displayLabel" to cleanLabel,
                         "displayOrder" to displayOrder.coerceIn(0L, 500L),
+                        "photoBase64" to cleanPhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1462,6 +1573,52 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "code" to code,
                         "displayLabel" to cleanLabel,
                         "displayOrder" to displayOrder.coerceIn(0L, 500L),
+                        "photoBase64" to cleanPhoto,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(cleanLabel)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMenuCategory(
+        category: MenuCategoryRecord,
+        newDisplayLabel: String,
+        newPhotoBase64: String
+    ): Result<String> {
+        val cleanLabel = newDisplayLabel.trim()
+        val code = category.code.ifBlank { normalizeCategoryCode(cleanLabel) }
+        val docId = category.id.ifBlank { "cat_${code.lowercase(Locale.US)}" }
+        val path = "menuCategories/$docId"
+        return try {
+            requireUserId()
+            require(cleanLabel.length in 2..40) { "Category name must be 2–40 characters." }
+            val cleanPhoto = newPhotoBase64.trim().take(215000)
+            val docRef = db.collection("menuCategories").document(docId)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "displayLabel" to cleanLabel,
+                        "photoBase64" to cleanPhoto,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "catalogType" to "CATEGORY",
+                        "code" to code,
+                        "displayLabel" to cleanLabel,
+                        "displayOrder" to category.displayOrder.coerceIn(0L, 500L),
+                        "photoBase64" to cleanPhoto,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1545,6 +1702,794 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAppControlConfig(
+        storeOpen: Boolean,
+        storeNoticeBanner: String,
+        codDeliveryEnabled: Boolean,
+        tableQrOrderingEnabled: Boolean,
+        takeawayEnabled: Boolean,
+        reservationsEnabled: Boolean,
+        deliveryFeePkr: Long,
+        freeDeliveryThresholdPkr: Long,
+        minOrderPkr: Long,
+        serviceChargePercent: Long,
+        incomingOrderAlarmEnabled: Boolean,
+        incomingOrderAlarmSeconds: Long,
+        autoPrintDailyReport: Boolean,
+        publicDownloadUrl: String,
+        latestAppVersionCode: Long = 3L,
+        minSupportedVersionCode: Long = 1L,
+        latestAppVersionName: String = "3.0",
+        updateReleaseNotes: String = "",
+        forceUpdateRequired: Boolean = false
+    ): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            val cleanUrl = publicDownloadUrl.trim()
+            if (cleanUrl.isNotEmpty()) {
+                require(cleanUrl.startsWith("https://") && cleanUrl.length <= 300) {
+                    "Download link must start with https:// (max 300 chars)."
+                }
+            }
+            db.collection("restaurantConfig").document("oak_and_smoke").update(
+                mapOf(
+                    "storeOpen" to storeOpen,
+                    "storeNoticeBanner" to storeNoticeBanner.trim().take(200),
+                    "codDeliveryEnabled" to codDeliveryEnabled,
+                    "tableQrOrderingEnabled" to tableQrOrderingEnabled,
+                    "takeawayEnabled" to takeawayEnabled,
+                    "reservationsEnabled" to reservationsEnabled,
+                    "deliveryFeePkr" to deliveryFeePkr.coerceIn(0L, 50000L),
+                    "freeDeliveryThresholdPkr" to freeDeliveryThresholdPkr.coerceIn(0L, 500000L),
+                    "minOrderPkr" to minOrderPkr.coerceIn(0L, 100000L),
+                    "serviceChargePercent" to serviceChargePercent.coerceIn(0L, 30L),
+                    "incomingOrderAlarmEnabled" to incomingOrderAlarmEnabled,
+                    "incomingOrderAlarmSeconds" to incomingOrderAlarmSeconds.coerceIn(30L, 600L),
+                    "autoPrintDailyReport" to autoPrintDailyReport,
+                    "publicDownloadUrl" to cleanUrl,
+                    "latestAppVersionCode" to latestAppVersionCode.coerceIn(1L, 1000000L),
+                    "minSupportedVersionCode" to minSupportedVersionCode.coerceIn(1L, 1000000L),
+                    "latestAppVersionName" to latestAppVersionName.trim().ifBlank { "3.0" }.take(32),
+                    "updateReleaseNotes" to updateReleaseNotes.trim().take(300),
+                    "forceUpdateRequired" to forceUpdateRequired,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateOperatingAndDeliveryHours(
+        restaurantOpenMinutes: Long,
+        restaurantCloseMinutes: Long,
+        deliveryStartMinutes: Long,
+        deliveryEndMinutes: Long,
+        deliveryTimeEnforced: Boolean,
+        includeOwnerStaffLockFields: Boolean,
+        staffAutoLockEnabled: Boolean,
+        staffAutoLockGraceMinutes: Long,
+        staffRequireOwnerTimePermission: Boolean
+    ): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            val payload = mutableMapOf<String, Any>(
+                "restaurantOpenMinutes" to restaurantOpenMinutes.coerceIn(0L, 1439L),
+                "restaurantCloseMinutes" to restaurantCloseMinutes.coerceIn(0L, 1439L),
+                "deliveryStartMinutes" to deliveryStartMinutes.coerceIn(0L, 1439L),
+                "deliveryEndMinutes" to deliveryEndMinutes.coerceIn(0L, 1439L),
+                "deliveryTimeEnforced" to deliveryTimeEnforced,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (includeOwnerStaffLockFields) {
+                payload["staffAutoLockEnabled"] = staffAutoLockEnabled
+                payload["staffAutoLockGraceMinutes"] = staffAutoLockGraceMinutes.coerceIn(0L, 360L)
+                payload["staffRequireOwnerTimePermission"] = staffRequireOwnerTimePermission
+            }
+            db.collection("restaurantConfig").document("oak_and_smoke").update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setCustomerBlocked(
+        userId: String,
+        blocked: Boolean,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            requireUserId()
+            require(userId.isNotBlank()) { "Invalid customer account." }
+            db.collection("users").document(userId).update(
+                mapOf(
+                    "blocked" to blocked,
+                    "blockedReason" to if (blocked) reason.trim().take(200) else "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setStaffBlocked(
+        staff: StaffMember,
+        blocked: Boolean,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "staffMembers/${staff.id}"
+        return try {
+            requireUserId()
+            require(staff.id.isNotBlank()) { "Invalid staff member." }
+            val batch = db.batch()
+            batch.update(
+                db.collection("staffMembers").document(staff.id),
+                mapOf(
+                    "blocked" to blocked,
+                    "blockedReason" to if (blocked) reason.trim().take(200) else "",
+                    "active" to !blocked,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (staff.credHash.isNotBlank()) {
+                val credRef = db.collection("staffCredentials").document(staff.credHash)
+                if (credRef.get().await().exists()) {
+                    batch.update(
+                        credRef,
+                        mapOf(
+                            "active" to !blocked,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantStaffTimedAccess(
+        staff: StaffMember,
+        startMillis: Long,
+        untilMillis: Long,
+        allowedStartMinutes: Long,
+        allowedEndMinutes: Long,
+        note: String
+    ): Result<Unit> {
+        val path = "staffMembers/${staff.id}"
+        return try {
+            requireUserId()
+            require(staff.id.isNotBlank()) { "Invalid staff member." }
+            db.collection("staffMembers").document(staff.id).update(
+                mapOf(
+                    "accessGrantStartMillis" to startMillis.coerceAtLeast(0L),
+                    "accessGrantUntilMillis" to untilMillis.coerceAtLeast(0L),
+                    "allowedStartMinutes" to allowedStartMinutes.coerceIn(-1L, 1439L),
+                    "allowedEndMinutes" to allowedEndMinutes.coerceIn(-1L, 1439L),
+                    "accessGrantedByNote" to note.trim().take(160),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeStaffTimedAccess(staff: StaffMember): Result<Unit> {
+        return grantStaffTimedAccess(
+            staff = staff,
+            startMillis = 0L,
+            untilMillis = 0L,
+            allowedStartMinutes = -1L,
+            allowedEndMinutes = -1L,
+            note = ""
+        )
+    }
+
+    suspend fun updateTaxAndChargesConfig(
+        taxLabel: String,
+        dineInTaxEnabled: Boolean,
+        dineInTaxPercent: Long,
+        dineInServiceChargeEnabled: Boolean,
+        serviceChargePercent: Long,
+        deliveryFeeEnabled: Boolean,
+        deliveryFeePkr: Long,
+        freeDeliveryThresholdPkr: Long,
+        deliveryTaxEnabled: Boolean,
+        deliveryTaxPercent: Long,
+        takeawayTaxEnabled: Boolean,
+        takeawayTaxPercent: Long
+    ): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            val cleanTaxLabel = taxLabel.trim().ifBlank { "GST" }.take(40)
+            db.collection("restaurantConfig").document("oak_and_smoke").update(
+                mapOf(
+                    "taxLabel" to cleanTaxLabel,
+                    "dineInTaxEnabled" to dineInTaxEnabled,
+                    "dineInTaxPercent" to dineInTaxPercent.coerceIn(0L, 50L),
+                    "dineInServiceChargeEnabled" to dineInServiceChargeEnabled,
+                    "serviceChargePercent" to serviceChargePercent.coerceIn(0L, 30L),
+                    "deliveryFeeEnabled" to deliveryFeeEnabled,
+                    "deliveryFeePkr" to deliveryFeePkr.coerceIn(0L, 50000L),
+                    "freeDeliveryThresholdPkr" to freeDeliveryThresholdPkr.coerceIn(0L, 500000L),
+                    "deliveryTaxEnabled" to deliveryTaxEnabled,
+                    "deliveryTaxPercent" to deliveryTaxPercent.coerceIn(0L, 50L),
+                    "takeawayTaxEnabled" to takeawayTaxEnabled,
+                    "takeawayTaxPercent" to takeawayTaxPercent.coerceIn(0L, 50L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLoyaltyAndDiscountSettings(
+        loyaltyEnabled: Boolean,
+        earnPer100Pkr: Long,
+        pointValuePkr: Long,
+        minOrderForLoyaltyPkr: Long,
+        maxLoyaltyRedeemPercent: Long,
+        staffLoyaltyPerOrder: Long,
+        globalDiscountEnabled: Boolean,
+        globalDiscountPercent: Long,
+        globalDiscountLabel: String,
+        promoCode: String,
+        promoDiscountPercent: Long,
+        promoMinOrderPkr: Long
+    ): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            val cleanPromo = promoCode.trim().uppercase(Locale.US).take(32)
+            val cleanGlobalLabel = globalDiscountLabel.trim().ifBlank { "Special Discount" }.take(60)
+            db.collection("restaurantConfig").document("oak_and_smoke").update(
+                mapOf(
+                    "loyaltyEnabled" to loyaltyEnabled,
+                    "loyaltyEarnPer100Pkr" to earnPer100Pkr.coerceIn(0L, 100L),
+                    "loyaltyPointValuePkr" to pointValuePkr.coerceIn(1L, 500L),
+                    "minOrderForLoyaltyPkr" to minOrderForLoyaltyPkr.coerceIn(0L, 50000L),
+                    "maxLoyaltyRedeemPercent" to maxLoyaltyRedeemPercent.coerceIn(0L, 100L),
+                    "staffLoyaltyPerOrder" to staffLoyaltyPerOrder.coerceIn(0L, 100L),
+                    "globalDiscountEnabled" to globalDiscountEnabled,
+                    "globalDiscountPercent" to globalDiscountPercent.coerceIn(0L, 80L),
+                    "globalDiscountLabel" to cleanGlobalLabel,
+                    "promoCode" to cleanPromo,
+                    "promoDiscountPercent" to promoDiscountPercent.coerceIn(0L, 80L),
+                    "promoMinOrderPkr" to promoMinOrderPkr.coerceIn(0L, 100000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchRenumberHallTables(
+        tablesInHall: List<DiningTable>,
+        zone: SeatingZone,
+        prefix: String,
+        startNumber: Int
+    ): Result<Int> {
+        val path = "diningTables"
+        return try {
+            requireUserId()
+            require(tablesInHall.isNotEmpty()) { "No tables found in ${zone.displayLabel}." }
+            val cleanPrefix = prefix.trim().ifBlank { "Table " }.take(28)
+            val start = startNumber.coerceIn(1, 500)
+            val batch = db.batch()
+            tablesInHall.sortedBy { it.displayOrder }.forEachIndexed { idx, table ->
+                val newNumber = start + idx
+                val separator = if (cleanPrefix.endsWith(" ") || cleanPrefix.endsWith("-")) "" else " "
+                val newLabel = "$cleanPrefix$separator$newNumber".take(40)
+                batch.update(
+                    db.collection("diningTables").document(table.id),
+                    mapOf(
+                        "label" to newLabel,
+                        "zone" to zone.name,
+                        "displayOrder" to (idx + 1).toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(tablesInHall.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun standardizeFourVarietiesForAllDishes(dishes: List<MenuItem>): Result<Int> {
+        val path = "menuItems"
+        return try {
+            requireUserId()
+            val needingUpdate = dishes.filter { it.parsedVarieties().size < 4 }
+            if (needingUpdate.isEmpty()) return Result.success(0)
+            val batch = db.batch()
+            needingUpdate.forEach { dish ->
+                val basePrice = dish.pricePkr.coerceIn(50L, 250000L)
+                val defaults = defaultFourVarietiesForCategory(dish.category, basePrice)
+                val existing = dish.parsedVarieties()
+                val merged = if (existing.isEmpty()) {
+                    defaults
+                } else {
+                    (existing + defaults.drop(existing.size)).take(4)
+                }
+                batch.update(
+                    db.collection("menuItems").document(dish.id),
+                    mapOf(
+                        "varietiesDetail" to encodeDishVarieties(merged),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(needingUpdate.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 1-MONTH STAFF DUTY & ATTENDANCE SYSTEM ---
+
+    fun observeAllDutyLogsForMonth(uid: String, monthKey: String): Flow<List<StaffDutyLog>> = flow {
+        val path = "staffDutyLogs"
+        emitAll(
+            db.collection("staffDutyLogs")
+                .whereEqualTo("monthKey", monthKey)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StaffDutyLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareBy<StaffDutyLog> { it.dateKey }.thenBy { it.staffId })
+                }
+                .logAndRethrow(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeOwnDutyLogsForMonth(uid: String, monthKey: String): Flow<List<StaffDutyLog>> = flow {
+        val path = "staffDutyLogs"
+        emitAll(
+            db.collection("staffDutyLogs")
+                .whereEqualTo("linkedUid", uid)
+                .whereEqualTo("monthKey", monthKey)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StaffDutyLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.dateKey }
+                }
+                .logAndRethrow(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun saveStaffDutyLog(
+        staffDocId: String,
+        staffId: String,
+        staffName: String,
+        linkedUid: String,
+        roleTier: String,
+        dateKey: String,
+        shiftType: StaffShiftType,
+        status: DutyAttendanceStatus,
+        clockInTime: String,
+        clockOutTime: String,
+        notes: String,
+        markedByRole: UserRoleTier,
+        isOnline: Boolean = true
+    ): Result<Boolean> {
+        val cleanDate = dateKey.trim().take(10)
+        val monthKey = cleanDate.take(7)
+        val docId = staffDutyLogDocId(staffDocId, cleanDate)
+        val path = "staffDutyLogs/$docId"
+        return try {
+            val uid = requireUserId()
+            require(cleanDate.length == 10 && monthKey.length == 7) { "Invalid duty date format." }
+            val cleanIn = if (status == DutyAttendanceStatus.ABSENT || status == DutyAttendanceStatus.DAY_OFF) "" else clockInTime.trim().take(16)
+            val cleanOut = if (status == DutyAttendanceStatus.ABSENT || status == DutyAttendanceStatus.DAY_OFF) "" else clockOutTime.trim().take(16)
+            val workedMins = if (cleanIn.isNotBlank() && cleanOut.isNotBlank()) {
+                computeWorkedMinutes(cleanIn, cleanOut)
+            } else 0L
+
+            val docRef = db.collection("staffDutyLogs").document(docId)
+            val existingSnap = try {
+                withTimeoutOrNull(2500L) { docRef.get().await() }
+            } catch (_: Exception) {
+                null
+            }
+
+            val task = if (existingSnap != null && existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "staffName" to staffName.trim().ifBlank { staffId }.take(80),
+                        "linkedUid" to linkedUid.trim().take(64),
+                        "roleTier" to roleTier.ifBlank { UserRoleTier.STAFF.name },
+                        "shiftType" to shiftType.name,
+                        "status" to status.name,
+                        "clockInTime" to cleanIn,
+                        "clockOutTime" to cleanOut,
+                        "workedMinutes" to workedMins.coerceIn(0L, 1440L),
+                        "notes" to notes.trim().take(240),
+                        "markedByUid" to uid,
+                        "markedByRole" to markedByRole.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                docRef.set(
+                    mapOf(
+                        "staffDocId" to staffDocId.trim().take(64),
+                        "staffId" to staffId.trim().take(32),
+                        "staffName" to staffName.trim().ifBlank { staffId }.take(80),
+                        "linkedUid" to linkedUid.trim().take(64),
+                        "roleTier" to roleTier.ifBlank { UserRoleTier.STAFF.name },
+                        "dateKey" to cleanDate,
+                        "monthKey" to monthKey,
+                        "shiftType" to shiftType.name,
+                        "status" to status.name,
+                        "clockInTime" to cleanIn,
+                        "clockOutTime" to cleanOut,
+                        "workedMinutes" to workedMins.coerceIn(0L, 1440L),
+                        "notes" to notes.trim().take(240),
+                        "markedByUid" to uid,
+                        "markedByRole" to markedByRole.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            val synced = awaitWriteSupportingOffline(task, isOnline)
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStaffDutyLog(logId: String): Result<Unit> {
+        val path = "staffDutyLogs/$logId"
+        return try {
+            requireUserId()
+            db.collection("staffDutyLogs").document(logId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MONTHLY & DAILY STAFF SALARY SYSTEM ---
+
+    fun observeAllSalaryPayouts(uid: String): Flow<List<StaffSalaryPayout>> = flow {
+        val path = "staffSalaryPayouts"
+        emitAll(
+            db.collection("staffSalaryPayouts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StaffSalaryPayout::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logAndRethrow(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeOwnSalaryPayouts(uid: String): Flow<List<StaffSalaryPayout>> = flow {
+        val path = "staffSalaryPayouts"
+        emitAll(
+            db.collection("staffSalaryPayouts")
+                .whereEqualTo("linkedUid", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StaffSalaryPayout::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logAndRethrow(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun disburseStaffSalary(
+        staff: StaffMember,
+        payCycle: SalaryCycle,
+        periodKey: String,
+        baseAmountPkr: Long,
+        presentDays: Int,
+        halfDays: Int,
+        absentDays: Int,
+        dayOffDays: Int,
+        bonusPkr: Long,
+        advanceOrDeductionPkr: Long,
+        netPaidPkr: Long,
+        paymentMethod: SalaryPaymentMethod,
+        paymentStatus: SalaryPayoutStatus,
+        notes: String,
+        paidByRole: UserRoleTier,
+        alsoLogExpense: Boolean,
+        isOnline: Boolean = true
+    ): Result<StaffSalaryPayout> {
+        var path = "staffSalaryPayouts"
+        return try {
+            val uid = requireUserId()
+            val safeNet = netPaidPkr.coerceIn(1L, 10000000L)
+            val safeBase = baseAmountPkr.coerceIn(0L, 10000000L)
+            val safeBonus = bonusPkr.coerceIn(0L, 5000000L)
+            val safeDeduct = advanceOrDeductionPkr.coerceIn(0L, 5000000L)
+            val dateKey = todayDateKey()
+            val cleanPeriod = periodKey.trim().let {
+                if (it.length == 7 || it.length == 10) it else if (payCycle == SalaryCycle.DAILY) dateKey else currentMonthKey()
+            }
+            val monthKey = cleanPeriod.take(7)
+            val effectiveRoleStr = if (paidByRole == UserRoleTier.MANAGER) UserRoleTier.MANAGER.name else UserRoleTier.OWNER.name
+            val cleanNotes = notes.trim().take(300)
+
+            val docRef = db.collection("staffSalaryPayouts").document()
+            path = docRef.path
+            val batch = db.batch()
+            batch.set(
+                docRef,
+                mapOf(
+                    "staffDocId" to staff.id.take(64),
+                    "staffId" to staff.staffId.take(32),
+                    "staffName" to staff.fullName.trim().ifBlank { staff.staffId }.take(80),
+                    "roleTier" to staff.roleTier.ifBlank { UserRoleTier.STAFF.name },
+                    "linkedUid" to staff.linkedUid.take(128),
+                    "payCycle" to payCycle.name,
+                    "periodKey" to cleanPeriod,
+                    "dateKey" to dateKey,
+                    "monthKey" to monthKey,
+                    "baseAmountPkr" to safeBase,
+                    "presentDays" to presentDays.coerceIn(0, 31).toLong(),
+                    "halfDays" to halfDays.coerceIn(0, 31).toLong(),
+                    "absentDays" to absentDays.coerceIn(0, 31).toLong(),
+                    "dayOffDays" to dayOffDays.coerceIn(0, 31).toLong(),
+                    "bonusPkr" to safeBonus,
+                    "advanceOrDeductionPkr" to safeDeduct,
+                    "netPaidPkr" to safeNet,
+                    "paymentMethod" to paymentMethod.name,
+                    "paymentStatus" to paymentStatus.name,
+                    "notes" to cleanNotes,
+                    "paidByUid" to uid,
+                    "paidByRole" to effectiveRoleStr,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            if (payCycle == SalaryCycle.MONTHLY && paymentStatus == SalaryPayoutStatus.PAID && staff.id.isNotBlank()) {
+                batch.update(
+                    db.collection("staffMembers").document(staff.id),
+                    mapOf(
+                        "salaryStatus" to "PAID",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            if (alsoLogExpense) {
+                val cycleTag = if (payCycle == SalaryCycle.DAILY) "Daily Wage" else "Monthly Salary"
+                val statusTag = if (paymentStatus == SalaryPayoutStatus.ADVANCE) "Advance" else cycleTag
+                batch.set(
+                    db.collection("expenses").document(),
+                    mapOf(
+                        "title" to "$statusTag: ${staff.fullName} (${staff.staffId}) · $cleanPeriod".take(100),
+                        "category" to ExpenseCategory.SALARIES.name,
+                        "amountPkr" to safeNet,
+                        "vendorName" to staff.fullName.trim().take(100),
+                        "vendorPhone" to staff.phone.trim().take(30),
+                        "invoiceNumber" to "PAY-$cleanPeriod".take(40),
+                        "paymentStatus" to ExpensePaymentStatus.PAID.name,
+                        "dateKey" to dateKey,
+                        "monthKey" to monthKey,
+                        "notes" to "${paymentMethod.displayLabel}${if (cleanNotes.isNotBlank()) " · $cleanNotes" else ""}".take(300),
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            if (staff.linkedUid.isNotBlank()) {
+                val titleText = when {
+                    paymentStatus == SalaryPayoutStatus.ADVANCE -> "Salary Advance Paid"
+                    payCycle == SalaryCycle.DAILY -> "Daily Wage Paid ($cleanPeriod)"
+                    else -> "Monthly Salary Paid ($cleanPeriod)"
+                }
+                batch.set(
+                    db.collection("notifications").document(),
+                    mapOf(
+                        "targetUid" to staff.linkedUid,
+                        "audience" to "USER",
+                        "title" to titleText.take(100),
+                        "message" to "${formatPkr(safeNet)} paid via ${paymentMethod.displayLabel} for $cleanPeriod. View your slip in Oak & Smoke.".take(400),
+                        "type" to "STAFF",
+                        "read" to false,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            awaitWriteSupportingOffline(batch.commit(), isOnline)
+
+            val saved = StaffSalaryPayout(
+                id = docRef.id,
+                staffDocId = staff.id,
+                staffId = staff.staffId,
+                staffName = staff.fullName,
+                roleTier = staff.roleTier,
+                linkedUid = staff.linkedUid,
+                payCycle = payCycle.name,
+                periodKey = cleanPeriod,
+                dateKey = dateKey,
+                monthKey = monthKey,
+                baseAmountPkr = safeBase,
+                presentDays = presentDays.toLong(),
+                halfDays = halfDays.toLong(),
+                absentDays = absentDays.toLong(),
+                dayOffDays = dayOffDays.toLong(),
+                bonusPkr = safeBonus,
+                advanceOrDeductionPkr = safeDeduct,
+                netPaidPkr = safeNet,
+                paymentMethod = paymentMethod.name,
+                paymentStatus = paymentStatus.name,
+                notes = cleanNotes,
+                paidByUid = uid,
+                paidByRole = effectiveRoleStr,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+            Result.success(saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSalaryPayout(payoutId: String): Result<Unit> {
+        val path = "staffSalaryPayouts/$payoutId"
+        return try {
+            requireUserId()
+            db.collection("staffSalaryPayouts").document(payoutId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- OFFLINE VAULT CLOUD SYNC ---
+
+    suspend fun syncOfflineOrderToCloud(order: OrderRecord): Result<Unit> {
+        val path = "orders/${order.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("orders").document(order.id)
+            ref.set(
+                mapOf(
+                    "orderNumber" to order.orderNumber.take(32),
+                    "userId" to uid,
+                    "orderType" to order.orderType.ifBlank { OrderType.DINE_IN.name },
+                    "tableLabel" to order.tableLabel.take(40),
+                    "customerName" to order.customerName.ifBlank { "Walk-In Guest" }.take(80),
+                    "customerPhone" to order.customerPhone.take(30),
+                    "deliveryAddress" to order.deliveryAddress.take(240),
+                    "customerLat" to order.customerLat,
+                    "customerLng" to order.customerLng,
+                    "locationLabel" to order.locationLabel.take(200),
+                    "hasLocation" to order.hasLocation,
+                    "assignedRiderId" to order.assignedRiderId.take(32),
+                    "assignedRiderName" to order.assignedRiderName.take(80),
+                    "assignedRiderPhone" to order.assignedRiderPhone.take(30),
+                    "itemsSummary" to order.itemsSummary.take(1000),
+                    "itemsDetail" to order.itemsDetail.take(4000),
+                    "itemCount" to order.itemCount.coerceIn(1L, 100L),
+                    "subtotalPkr" to order.subtotalPkr.coerceAtLeast(0L),
+                    "loyaltyPointsRedeemed" to order.loyaltyPointsRedeemed.coerceAtLeast(0L),
+                    "discountPkr" to order.discountPkr.coerceAtLeast(0L),
+                    "discountLabel" to order.discountLabel.take(60),
+                    "promoCode" to order.promoCode.take(32),
+                    "deliveryFeePkr" to order.deliveryFeePkr.coerceAtLeast(0L),
+                    "serviceChargePercent" to order.serviceChargePercent.coerceIn(0L, 30L),
+                    "serviceChargePkr" to order.serviceChargePkr.coerceAtLeast(0L),
+                    "taxLabel" to order.taxLabel.take(40),
+                    "taxPercent" to order.taxPercent.coerceIn(0L, 50L),
+                    "taxPkr" to order.taxPkr.coerceAtLeast(0L),
+                    "totalPkr" to order.totalPkr.coerceAtLeast(0L),
+                    "paymentMethod" to order.paymentMethod.ifBlank { "CASH_COUNTER" },
+                    "status" to order.status.ifBlank { OrderStatus.GRILLING.name },
+                    "handledByStaffId" to order.handledByStaffId.ifBlank { "STAFF" }.take(32),
+                    "notes" to order.notes.take(300),
+                    "dateKey" to order.dateKey.ifBlank { todayDateKey() },
+                    "monthKey" to order.monthKey.ifBlank { currentMonthKey() },
+                    "createdAt" to (order.createdAt ?: FieldValue.serverTimestamp()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncOfflineExpenseToCloud(expense: ExpenseEntry): Result<Unit> {
+        val path = "expenses/${expense.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("expenses").document(expense.id)
+            ref.set(
+                mapOf(
+                    "title" to expense.title.take(100),
+                    "category" to expense.category.ifBlank { ExpenseCategory.OTHER.name },
+                    "amountPkr" to expense.amountPkr.coerceIn(1L, 10000000L),
+                    "dateKey" to expense.dateKey.ifBlank { todayDateKey() },
+                    "monthKey" to expense.monthKey.ifBlank { currentMonthKey() },
+                    "vendorName" to expense.vendorName.take(80),
+                    "vendorPhone" to expense.vendorPhone.take(30),
+                    "invoiceNumber" to expense.invoiceNumber.take(40),
+                    "paymentStatus" to expense.paymentStatus.ifBlank { ExpensePaymentStatus.PAID.name },
+                    "notes" to expense.notes.take(300),
+                    "recordedByUid" to uid,
+                    "createdAt" to (expense.createdAt ?: FieldValue.serverTimestamp()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
@@ -62,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,24 +75,32 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DishVariety
 import com.example.data.ExpenseCategory
+import com.example.data.ExpensePaymentStatus
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
 import com.example.data.OrderType
 import com.example.data.SpiceLevel
 import com.example.data.UserRoleTier
-import com.example.data.defaultFourVarietiesForPrice
+import com.example.data.defaultFourVarietiesForCategory
 import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCategoryDisplayLabel
+import com.example.services.BluetoothThermalPrinterService
 import com.example.services.FinancialReportService
 import com.example.services.OrderPrintService
 import com.example.services.ReportPeriod
+import androidx.compose.ui.draw.clip
 import com.example.ui.components.AdminAlarmControlStrip
+import com.example.ui.components.AnimatedPrimaryButton
+import com.example.ui.components.BluetoothPrinterDialog
+import com.example.ui.components.CategoryPhotoThumb
+import com.example.ui.components.DishPhotoImage
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.MonthlyTrendChartCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SmokedCard
+import com.example.ui.components.StaffPhotoUploadTile
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
@@ -98,6 +109,7 @@ import com.example.ui.theme.MonoPriceStyle
 import com.example.ui.theme.SmokedAmber
 import com.example.ui.theme.TandoorCopper
 import com.example.viewmodel.RestaurantViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun OwnerDashboardScreen(viewModel: RestaurantViewModel) {
@@ -108,7 +120,16 @@ fun OwnerDashboardScreen(viewModel: RestaurantViewModel) {
     val pendingIncomingOrders by viewModel.pendingIncomingOrders.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("KPIs & Reports", "Riders", "Tables", "Menu & Rates", "Staff & Salaries", "Loyalty & Stock")
+    val tabs = listOf(
+        "KPIs & Reports",
+        "App Control",
+        "Duty (1M)",
+        "Riders",
+        "Tables",
+        "Menu & Rates",
+        "Staff & Salaries",
+        "Loyalty & Stock"
+    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdminAlarmControlStrip(
@@ -141,10 +162,12 @@ fun OwnerDashboardScreen(viewModel: RestaurantViewModel) {
 
         when (selectedTab) {
             0 -> OwnerAnalyticsAndReportsTab(viewModel)
-            1 -> OwnerRidersTab(viewModel)
-            2 -> OwnerTablesTab(viewModel)
-            3 -> OwnerMenuStudioTab(viewModel)
-            4 -> OwnerStaffPayrollTab(viewModel)
+            1 -> OwnerAppControlTab(viewModel)
+            2 -> StaffDutySystemScreen(viewModel)
+            3 -> OwnerRidersTab(viewModel)
+            4 -> OwnerTablesTab(viewModel)
+            5 -> OwnerMenuStudioTab(viewModel)
+            6 -> OwnerStaffPayrollTab(viewModel)
             else -> OwnerLoyaltyAndStockTab(viewModel)
         }
     }
@@ -154,6 +177,7 @@ fun OwnerDashboardScreen(viewModel: RestaurantViewModel) {
 @Composable
 private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val dailyReport by viewModel.dailyReport.collectAsStateWithLifecycle()
     val monthlyReport by viewModel.monthlyReport.collectAsStateWithLifecycle()
     val monthlyTrends by viewModel.monthlyTrends.collectAsStateWithLifecycle()
@@ -162,9 +186,11 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     val inventory by viewModel.inventoryItems.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val effectiveRole by viewModel.effectiveRole.collectAsStateWithLifecycle()
+    val savedPrinter by viewModel.savedThermalPrinter.collectAsStateWithLifecycle()
 
     var selectedPeriod by remember { mutableStateOf(ReportPeriod.DAILY) }
     var showAddExpenseDialog by remember { mutableStateOf(false) }
+    var showPrinterDialog by remember { mutableStateOf(false) }
 
     val activeReport = if (selectedPeriod == ReportPeriod.DAILY) dailyReport else monthlyReport
     val lowStockCount = inventory.count { it.isLowStock() }
@@ -319,7 +345,43 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Print ${activeReport.period.displayLabel} (Cloud / Wi-Fi)", fontWeight = FontWeight.Bold)
+                        Text("Print ${activeReport.period.displayLabel} (Offline Wi-Fi / USB / PDF)", fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val printer = savedPrinter
+                                if (printer == null) {
+                                    showPrinterDialog = true
+                                } else {
+                                    scope.launch {
+                                        BluetoothThermalPrinterService.printFinancialSummary(context, activeReport, printer)
+                                            .onSuccess { viewModel.showMessage("Printed ${activeReport.period.displayLabel} on ${printer.name}!") }
+                                            .onFailure { viewModel.showMessage(it.message ?: "Bluetooth print failed") }
+                                    }
+                                }
+                            },
+                            border = BorderStroke(1.dp, CorianderGreen),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .testTag("print_report_bt_btn")
+                        ) {
+                            Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (savedPrinter != null) "Thermal (${savedPrinter!!.paperWidthMm}mm)" else "Bluetooth Thermal",
+                                color = CorianderGreen
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showPrinterDialog = true },
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .testTag("owner_setup_bt_printer_btn")
+                        ) {
+                            Text("Printer Setup")
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -422,11 +484,67 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
             }
         }
 
-        // Daily & Monthly Expenses Ledger
+        // Vendor Summary & Pending Credit Card for Active Period
+        if (activeReport.vendorSummary.isNotEmpty()) {
+            item {
+                SmokedCard(borderColor = TandoorCopper.copy(alpha = 0.6f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Filled.Storefront, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Vendor Summary (${activeReport.period.displayLabel})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = SmokedAmber
+                                )
+                            }
+                            if (activeReport.totalVendorCreditPendingPkr > 0L) {
+                                StatusPill(
+                                    label = "CREDIT: ${formatPkr(activeReport.totalVendorCreditPendingPkr)}",
+                                    color = CrimsonEmber
+                                )
+                            }
+                        }
+                        activeReport.vendorSummary.take(6).forEach { vs ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(vs.vendorName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    val sub = buildString {
+                                        append("${vs.entryCount} bill(s)")
+                                        if (vs.vendorPhone.isNotBlank()) append(" · ${vs.vendorPhone}")
+                                        if (vs.creditPendingPkr > 0L) append(" · Credit ${formatPkr(vs.creditPendingPkr)}")
+                                    }
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(formatPkr(vs.totalAmountPkr), style = MonoPriceStyle, color = SmokedAmber)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Daily & Monthly Expenses Ledger with Vendor Details
         item {
             SectionHeader(
-                title = "Operating Expenses",
-                subtitle = "Ingredients, Oak Charcoal, Utilities & Salaries",
+                title = "Operating Expenses & Vendors",
+                subtitle = "Supplier details, invoices, Paid/Credit tracking (included in PDF & Excel)",
                 trailing = {
                     Button(
                         onClick = { showAddExpenseDialog = true },
@@ -446,34 +564,71 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                 EmptyStateCard(
                     icon = Icons.Filled.Receipt,
                     title = "No expenses logged",
-                    subtitle = "Tap Log to record daily meat, oak charcoal, utility, or salary expenses for accurate net profit."
+                    subtitle = "Tap Log to record daily meat, oak charcoal, vendor bills, utility, or salary expenses."
                 )
             }
         } else {
             items(expenses, key = { it.id }) { exp ->
+                val payStatus = ExpensePaymentStatus.fromRaw(exp.paymentStatus)
+                val statusColor = when (payStatus) {
+                    ExpensePaymentStatus.PAID -> CorianderGreen
+                    ExpensePaymentStatus.CREDIT -> CrimsonEmber
+                    ExpensePaymentStatus.PARTIAL -> TandoorCopper
+                }
                 SmokedCard {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(exp.title, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${ExpenseCategory.fromRaw(exp.category).displayLabel} · ${exp.dateKey}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (exp.notes.isNotBlank()) {
-                                Text(exp.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(exp.title, style = MaterialTheme.typography.titleSmall)
+                                    StatusPill(label = payStatus.displayLabel, color = statusColor)
+                                }
+                                Text(
+                                    text = "${ExpenseCategory.fromRaw(exp.category).displayLabel} · ${exp.dateKey}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (exp.vendorName.isNotBlank() || exp.vendorPhone.isNotBlank() || exp.invoiceNumber.isNotBlank()) {
+                                    val vendorMeta = buildList {
+                                        if (exp.vendorName.isNotBlank()) add("Vendor: ${exp.vendorName}")
+                                        if (exp.vendorPhone.isNotBlank()) add(exp.vendorPhone)
+                                        if (exp.invoiceNumber.isNotBlank()) add("Inv #${exp.invoiceNumber}")
+                                    }.joinToString(" · ")
+                                    Text(vendorMeta, style = MaterialTheme.typography.bodySmall, color = SmokedAmber)
+                                }
+                                if (exp.notes.isNotBlank()) {
+                                    Text(exp.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(formatPkr(exp.amountPkr), style = MonoPriceStyle, color = CrimsonEmber)
+                                if (effectiveRole == UserRoleTier.OWNER) {
+                                    IconButton(onClick = { viewModel.deleteExpense(exp.id) }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete expense", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
                         }
-                        Text(formatPkr(exp.amountPkr), style = MonoPriceStyle, color = CrimsonEmber)
-                        if (effectiveRole == UserRoleTier.OWNER) {
-                            IconButton(onClick = { viewModel.deleteExpense(exp.id) }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete expense", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (payStatus != ExpensePaymentStatus.PAID) {
+                            OutlinedButton(
+                                onClick = { viewModel.updateExpensePaymentStatus(exp.id, ExpensePaymentStatus.PAID) },
+                                border = BorderStroke(1.dp, CorianderGreen),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("mark_expense_paid_${exp.id}")
+                            ) {
+                                Text("Mark Vendor Bill Paid", color = CorianderGreen, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -482,33 +637,85 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
         }
     }
 
+    if (showPrinterDialog) {
+        BluetoothPrinterDialog(
+            currentPrinter = savedPrinter,
+            onDismiss = { showPrinterDialog = false },
+            onSavePrinter = {
+                viewModel.updateThermalPrinter(it)
+                showPrinterDialog = false
+            },
+            onMessage = { viewModel.showMessage(it) }
+        )
+    }
+
     if (showAddExpenseDialog) {
         var title by remember { mutableStateOf("") }
         var amountText by remember { mutableStateOf("") }
         var category by remember { mutableStateOf(ExpenseCategory.INGREDIENTS) }
+        var vendorName by remember { mutableStateOf("") }
+        var vendorPhone by remember { mutableStateOf("") }
+        var invoiceNumber by remember { mutableStateOf("") }
+        var paymentStatus by remember { mutableStateOf(ExpensePaymentStatus.PAID) }
         var notes by remember { mutableStateOf("") }
         var errorText by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             onDismissRequest = { showAddExpenseDialog = false },
-            title = { Text("Log Operating Expense") },
+            title = { Text("Log Expense with Vendor Details") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it; errorText = null },
-                        label = { Text("Expense Title") },
-                        singleLine = true
+                        label = { Text("Expense Title (e.g., Fresh Mutton 15kg)") },
+                        singleLine = true,
+                        modifier = Modifier.testTag("expense_title_input")
                     )
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it.filter { c -> c.isDigit() }; errorText = null },
                         label = { Text("Amount (PKR)") },
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.testTag("expense_amount_input")
                     )
+                    OutlinedTextField(
+                        value = vendorName,
+                        onValueChange = { vendorName = it.take(80) },
+                        label = { Text("Vendor / Supplier Name") },
+                        singleLine = true,
+                        modifier = Modifier.testTag("expense_vendor_name_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = vendorPhone,
+                            onValueChange = { vendorPhone = it.take(30) },
+                            label = { Text("Vendor Phone") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = invoiceNumber,
+                            onValueChange = { invoiceNumber = it.take(40) },
+                            label = { Text("Invoice #") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text("Payment Status", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ExpensePaymentStatus.entries.forEach { st ->
+                            FilterChip(
+                                selected = paymentStatus == st,
+                                onClick = { paymentStatus = st },
+                                label = { Text(st.displayLabel) }
+                            )
+                        }
+                    }
+                    Text("Category", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ExpenseCategory.entries.forEach { cat ->
                             FilterChip(
@@ -532,12 +739,22 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                             title.trim().length < 2 -> errorText = "Enter an expense title (at least 2 characters)."
                             amt <= 0L -> errorText = "Enter a valid amount in PKR."
                             else -> {
-                                viewModel.addExpense(title, category, amt, notes)
+                                viewModel.addExpense(
+                                    title = title,
+                                    category = category,
+                                    amountPkr = amt,
+                                    notes = notes,
+                                    vendorName = vendorName,
+                                    vendorPhone = vendorPhone,
+                                    invoiceNumber = invoiceNumber,
+                                    paymentStatus = paymentStatus
+                                )
                                 showAddExpenseDialog = false
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
+                    modifier = Modifier.testTag("confirm_save_expense_btn")
                 ) {
                     Text("Save Expense")
                 }
@@ -560,6 +777,7 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
     var removingDish by remember { mutableStateOf<MenuItem?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<MenuCategoryRecord?>(null) }
     var removingCategory by remember { mutableStateOf<MenuCategoryRecord?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf("ALL") }
@@ -581,17 +799,17 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
     ) {
         item {
             SectionHeader(
-                title = "Menu, Categories & Dish Rates",
-                subtitle = "${menuItems.size} dishes · ${menuCategories.size} categories · Add/remove anytime",
+                title = "Menu, Categories & Dish Photos",
+                subtitle = "${menuItems.size} dishes · ${menuCategories.size} categories · Tap any category or dish to add photos",
                 trailing = {
-                    Button(
+                    AnimatedPrimaryButton(
                         onClick = { showCreateDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
+                        pulse = true,
                         modifier = Modifier.testTag("add_menu_dish_btn")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "Add Dish", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Dish")
+                        Text("Add Dish", fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -654,24 +872,42 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                                 onClick = {
                                     categoryFilter = if (categoryFilter == cat.code) "ALL" else cat.code
                                 },
+                                leadingIcon = if (cat.photoBase64.isNotBlank()) {
+                                    { CategoryPhotoThumb(cat.photoBase64, cat.displayLabel, size = 22.dp) }
+                                } else null,
                                 label = { Text("${cat.displayLabel} ($countInCat)") },
-                                trailingIcon = if (menuCategories.size > 1) {
-                                    {
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(
-                                            onClick = { removingCategory = cat },
+                                            onClick = { editingCategory = cat },
                                             modifier = Modifier
                                                 .size(24.dp)
-                                                .testTag("remove_category_${cat.code.lowercase()}")
+                                                .testTag("edit_category_${cat.code.lowercase()}")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.Close,
-                                                contentDescription = "Remove ${cat.displayLabel}",
-                                                tint = CrimsonEmber,
-                                                modifier = Modifier.size(15.dp)
+                                                imageVector = Icons.Filled.Edit,
+                                                contentDescription = "Edit photo & name for ${cat.displayLabel}",
+                                                tint = SmokedAmber,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
+                                        if (menuCategories.size > 1) {
+                                            IconButton(
+                                                onClick = { removingCategory = cat },
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .testTag("remove_category_${cat.code.lowercase()}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Remove ${cat.displayLabel}",
+                                                    tint = CrimsonEmber,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                } else null,
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = SmokedAmber,
                                     selectedLabelColor = CharcoalDeep
@@ -679,6 +915,19 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                                 modifier = Modifier.testTag("admin_cat_chip_${cat.code.lowercase()}")
                             )
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.standardizeFourVarietiesForAllDishes() },
+                        border = BorderStroke(1.dp, CorianderGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fill_four_varieties_all_btn")
+                    ) {
+                        Text(
+                            "Ensure 4 Category Varieties on All Dishes (${menuItems.size})",
+                            color = CorianderGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -752,9 +1001,17 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            DishPhotoImage(
+                                photoBase64 = dish.photoBase64,
+                                fallbackImageKey = dish.imageKey,
+                                contentDescription = dish.name,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(dish.name, style = MaterialTheme.typography.titleSmall)
@@ -852,7 +1109,7 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                 showCreateDialog = false
                 editingDish = null
             },
-            onSave = { name, catCode, desc, price, varieties, imgKey, special, avail, spice, prep, broadcast ->
+            onSave = { name, catCode, desc, price, varieties, imgKey, photoBase64, special, avail, spice, prep, broadcast ->
                 viewModel.saveMenuItem(
                     existingId = editingDish?.id,
                     name = name,
@@ -861,6 +1118,7 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                     pricePkr = price,
                     varieties = varieties,
                     imageKey = imgKey,
+                    photoBase64 = photoBase64,
                     dailySpecial = special,
                     available = avail,
                     spiceLevel = spice,
@@ -875,15 +1133,19 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
 
     if (showAddCategoryDialog) {
         var newCatName by remember { mutableStateOf("") }
+        var newCatPhoto by remember { mutableStateOf("") }
         var catError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
-            title = { Text("Add Menu Category") },
+            title = { Text("Add Menu Category & Photo") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = "New categories appear immediately in Customer Menu, Staff Counter POS, and Dish Editor.",
+                        text = "New categories and their photos appear immediately in Customer Menu, Staff POS, and Dish Editor.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -896,13 +1158,26 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                             .fillMaxWidth()
                             .testTag("new_category_name_input")
                     )
+                    StaffPhotoUploadTile(
+                        title = "Category Photo",
+                        required = false,
+                        photoBase64 = newCatPhoto,
+                        onPhotoChanged = { newCatPhoto = it; catError = null },
+                        onError = { catError = it },
+                        testTagPrefix = "new_category_photo"
+                    )
+                    if (newCatPhoto.isNotBlank()) {
+                        TextButton(onClick = { newCatPhoto = "" }) {
+                            Text("Remove Photo", color = CrimsonEmber)
+                        }
+                    }
                     if (catError != null) {
                         Text(catError!!, style = MaterialTheme.typography.bodySmall, color = CrimsonEmber)
                     }
                 }
             },
             confirmButton = {
-                Button(
+                AnimatedPrimaryButton(
                     onClick = {
                         val trimmed = newCatName.trim()
                         if (trimmed.length < 2) {
@@ -910,11 +1185,10 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                         } else if (menuCategories.any { it.displayLabel.equals(trimmed, ignoreCase = true) }) {
                             catError = "This category already exists."
                         } else {
-                            viewModel.addMenuCategory(trimmed)
+                            viewModel.addMenuCategory(trimmed, newCatPhoto)
                             showAddCategoryDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
                     modifier = Modifier.testTag("confirm_add_category_btn")
                 ) {
                     Text("Add Category", fontWeight = FontWeight.Bold)
@@ -922,6 +1196,68 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showAddCategoryDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingCategory?.let { targetCat ->
+        var catLabel by remember(targetCat.id) { mutableStateOf(targetCat.displayLabel) }
+        var catPhoto by remember(targetCat.id) { mutableStateOf(targetCat.photoBase64) }
+        var catError by remember(targetCat.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { editingCategory = null },
+            title = { Text("Edit Category & Photo") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = catLabel,
+                        onValueChange = { catLabel = it; catError = null },
+                        label = { Text("Category Display Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_category_name_input")
+                    )
+                    StaffPhotoUploadTile(
+                        title = "Category Photo",
+                        required = false,
+                        photoBase64 = catPhoto,
+                        onPhotoChanged = { catPhoto = it; catError = null },
+                        onError = { catError = it },
+                        testTagPrefix = "edit_category_photo"
+                    )
+                    if (catPhoto.isNotBlank()) {
+                        TextButton(onClick = { catPhoto = "" }) {
+                            Text("Remove Category Photo", color = CrimsonEmber)
+                        }
+                    }
+                    if (catError != null) {
+                        Text(catError!!, style = MaterialTheme.typography.bodySmall, color = CrimsonEmber)
+                    }
+                }
+            },
+            confirmButton = {
+                AnimatedPrimaryButton(
+                    onClick = {
+                        val trimmed = catLabel.trim()
+                        if (trimmed.length < 2) {
+                            catError = "Enter a category name (at least 2 characters)."
+                        } else {
+                            viewModel.updateMenuCategory(targetCat, trimmed, catPhoto)
+                            editingCategory = null
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_edit_category_btn")
+                ) {
+                    Text("Save Category", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCategory = null }) { Text("Cancel") }
             }
         )
     }
@@ -1060,14 +1396,16 @@ private fun MenuDishEditorDialog(
     existing: MenuItem?,
     categories: List<MenuCategoryRecord>,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, Long, List<DishVariety>, String, Boolean, Boolean, SpiceLevel, Long, Boolean) -> Unit
+    onSave: (String, String, String, Long, List<DishVariety>, String, String, Boolean, Boolean, SpiceLevel, Long, Boolean) -> Unit
 ) {
+    val initialCategory = existing?.category?.ifBlank { categories.firstOrNull()?.code ?: "KARAHI" }
+        ?: (categories.firstOrNull()?.code ?: "KARAHI")
     val initialVarieties = remember(existing?.id) {
         val parsed = existing?.parsedVarieties().orEmpty()
         if (parsed.size >= 4) {
             parsed.take(4)
         } else {
-            val defaults = defaultFourVarietiesForPrice(existing?.pricePkr ?: 1200L)
+            val defaults = defaultFourVarietiesForCategory(initialCategory, existing?.pricePkr ?: 1200L)
             List(4) { idx -> parsed.getOrElse(idx) { defaults[idx] } }
         }
     }
@@ -1087,6 +1425,7 @@ private fun MenuDishEditorDialog(
     var v4Label by remember { mutableStateOf(initialVarieties[3].label) }
     var v4Price by remember { mutableStateOf(initialVarieties[3].pricePkr.toString()) }
     var imageKey by remember { mutableStateOf(existing?.imageKey ?: "karahi") }
+    var dishPhotoBase64 by remember { mutableStateOf(existing?.photoBase64.orEmpty()) }
     var dailySpecial by remember { mutableStateOf(existing?.dailySpecial ?: false) }
     var available by remember { mutableStateOf(existing?.available ?: true) }
     var spiceLevel by remember { mutableStateOf(SpiceLevel.fromRaw(existing?.spiceLevel)) }
@@ -1114,14 +1453,14 @@ private fun MenuDishEditorDialog(
                     TextButton(
                         onClick = {
                             val base = (priceText.toLongOrNull() ?: 1200L).coerceIn(50L, 250000L)
-                            val gen = defaultFourVarietiesForPrice(base)
+                            val gen = defaultFourVarietiesForCategory(categoryCode, base)
                             v1Label = gen[0].label; v1Price = gen[0].pricePkr.toString()
                             v2Label = gen[1].label; v2Price = gen[1].pricePkr.toString()
                             v3Label = gen[2].label; v3Price = gen[2].pricePkr.toString()
                             v4Label = gen[3].label; v4Price = gen[3].pricePkr.toString()
                         }
                     ) {
-                        Text("Auto-Fill", color = SmokedAmber, style = MaterialTheme.typography.labelSmall)
+                        Text("Auto-Fill 4 for Category", color = SmokedAmber, style = MaterialTheme.typography.labelSmall)
                     }
                 }
 
@@ -1174,7 +1513,20 @@ private fun MenuDishEditorDialog(
                         )
                     }
                 }
-                Text("Photo Style", style = MaterialTheme.typography.labelMedium)
+                StaffPhotoUploadTile(
+                    title = "Real Dish Photo",
+                    required = false,
+                    photoBase64 = dishPhotoBase64,
+                    onPhotoChanged = { dishPhotoBase64 = it; errorText = null },
+                    onError = { errorText = it },
+                    testTagPrefix = "dish_photo"
+                )
+                if (dishPhotoBase64.isNotBlank()) {
+                    TextButton(onClick = { dishPhotoBase64 = "" }) {
+                        Text("Remove Uploaded Photo (Use Fallback Style)", color = CrimsonEmber)
+                    }
+                }
+                Text("Fallback Photo Style", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("karahi" to "Karahi", "platter" to "Platter", "kebabs" to "Kebabs/BBQ", "hero" to "Grill").forEach { (k, lbl) ->
                         FilterChip(selected = imageKey == k, onClick = { imageKey = k }, label = { Text(lbl) })
@@ -1207,7 +1559,7 @@ private fun MenuDishEditorDialog(
             }
         },
         confirmButton = {
-            Button(
+            AnimatedPrimaryButton(
                 onClick = {
                     val basePrice = priceText.toLongOrNull() ?: 0L
                     val prep = prepText.toLongOrNull() ?: 20L
@@ -1233,6 +1585,7 @@ private fun MenuDishEditorDialog(
                             effectivePrice,
                             parsedVarieties,
                             imageKey,
+                            dishPhotoBase64,
                             dailySpecial,
                             available,
                             spiceLevel,
@@ -1240,10 +1593,9 @@ private fun MenuDishEditorDialog(
                             broadcastAlert
                         )
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep)
+                }
             ) {
-                Text("Save Dish")
+                Text("Save Dish", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

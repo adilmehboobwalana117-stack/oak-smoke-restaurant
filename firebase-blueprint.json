@@ -2,7 +2,7 @@
   "entities": {
     "RestaurantConfig": {
       "title": "RestaurantConfig",
-      "description": "Global configuration for Oak & Smoke Restaurant Hasilpur.",
+      "description": "Global configuration, App Control Panel, Loyalty Program, and Discount settings for Oak & Smoke Restaurant Hasilpur.",
       "type": "object",
       "properties": {
         "restaurantName": { "type": "string", "description": "Display name of the restaurant." },
@@ -10,9 +10,53 @@
         "ownerUid": { "type": "string", "description": "Firebase UID of the initialized owner." },
         "ownerInitialized": { "type": "boolean", "description": "Whether initial owner setup has completed." },
         "autoPrintDailyReport": { "type": "boolean", "description": "Whether closing daily report prompts PrintManager automatically." },
+        "loyaltyEnabled": { "type": "boolean", "description": "Master toggle for Customer & Staff loyalty program." },
         "loyaltyEarnPer100Pkr": { "type": "integer", "description": "Loyalty points awarded per 100 PKR spent." },
         "loyaltyPointValuePkr": { "type": "integer", "description": "PKR discount value of 1 loyalty point." },
-        "publicDownloadUrl": { "type": "string", "description": "Optional public HTTPS download link for QR codes (Play Store, GitHub Pages PWA, or direct APK page)." },
+        "minOrderForLoyaltyPkr": { "type": "integer", "description": "Minimum order PKR required to earn or redeem loyalty points." },
+        "maxLoyaltyRedeemPercent": { "type": "integer", "description": "Maximum percentage of order bill payable via loyalty points." },
+        "staffLoyaltyPerOrder": { "type": "integer", "description": "Bonus loyalty points awarded to staff/riders per completed order." },
+        "globalDiscountEnabled": { "type": "boolean", "description": "Whether global store-wide discount is active." },
+        "globalDiscountPercent": { "type": "integer", "description": "Global store discount percentage (0-90)." },
+        "globalDiscountLabel": { "type": "string", "description": "Label shown to customers for global discount." },
+        "promoCode": { "type": "string", "description": "Optional promo/coupon code for extra customer discount." },
+        "promoDiscountPercent": { "type": "integer", "description": "Discount percentage granted by promo code (0-90)." },
+        "promoMinOrderPkr": { "type": "integer", "description": "Minimum subtotal PKR required to apply promo code." },
+        "storeOpen": { "type": "boolean", "description": "Live store open/closed status synced across all installed devices." },
+        "storeNoticeBanner": { "type": "string", "description": "Optional live banner announcement shown on customer home." },
+        "codDeliveryEnabled": { "type": "boolean", "description": "Enable/disable Cash on Delivery orders." },
+        "tableQrOrderingEnabled": { "type": "boolean", "description": "Enable/disable direct Table QR Dine-In ordering." },
+        "takeawayEnabled": { "type": "boolean", "description": "Enable/disable takeaway ordering." },
+        "reservationsEnabled": { "type": "boolean", "description": "Enable/disable table reservations." },
+        "deliveryFeeEnabled": { "type": "boolean", "description": "Owner toggle to enable/disable delivery charges on online orders." },
+        "deliveryFeePkr": { "type": "integer", "description": "Standard COD / online delivery fee in PKR." },
+        "freeDeliveryThresholdPkr": { "type": "integer", "description": "Order subtotal above which online delivery is free (0 = never free)." },
+        "minOrderPkr": { "type": "integer", "description": "Minimum subtotal PKR for customer orders." },
+        "taxLabel": { "type": "string", "description": "Invoice tax label configured by Owner (e.g. GST, PRA Sales Tax)." },
+        "dineInTaxEnabled": { "type": "boolean", "description": "Owner toggle for Dine-In customer tax." },
+        "dineInTaxPercent": { "type": "integer", "description": "Dine-In tax percentage (0-50)." },
+        "dineInServiceChargeEnabled": { "type": "boolean", "description": "Owner toggle for Dine-In service charges." },
+        "serviceChargePercent": { "type": "integer", "description": "Dine-In service charge percentage (0-30)." },
+        "deliveryTaxEnabled": { "type": "boolean", "description": "Owner toggle for Online / COD delivery order tax." },
+        "deliveryTaxPercent": { "type": "integer", "description": "Online / COD delivery tax percentage (0-50)." },
+        "takeawayTaxEnabled": { "type": "boolean", "description": "Owner toggle for Takeaway order tax." },
+        "takeawayTaxPercent": { "type": "integer", "description": "Takeaway tax percentage (0-50)." },
+        "incomingOrderAlarmEnabled": { "type": "boolean", "description": "Master default for 3-minute incoming order sound alarm." },
+        "incomingOrderAlarmSeconds": { "type": "integer", "description": "Duration in seconds for continuous incoming order alarm." },
+        "publicDownloadUrl": { "type": "string", "description": "Optional public HTTPS download link for QR codes." },
+        "latestAppVersionCode": { "type": "integer", "description": "Latest published Android versionCode for automatic update alerts across installed devices." },
+        "minSupportedVersionCode": { "type": "integer", "description": "Minimum supported Android versionCode before mandatory update is enforced." },
+        "latestAppVersionName": { "type": "string", "description": "Human-readable latest version name (e.g. 3.1)." },
+        "updateReleaseNotes": { "type": "string", "description": "Short release notes shown on the in-app update prompt." },
+        "forceUpdateRequired": { "type": "boolean", "description": "Whether installed devices on older builds must update immediately." },
+        "restaurantOpenMinutes": { "type": "integer", "description": "Daily restaurant opening time in minutes from midnight (0-1439)." },
+        "restaurantCloseMinutes": { "type": "integer", "description": "Daily restaurant closing time in minutes from midnight (0-1439, supports overnight)." },
+        "deliveryStartMinutes": { "type": "integer", "description": "Online/COD delivery start time in minutes from midnight (0-1439)." },
+        "deliveryEndMinutes": { "type": "integer", "description": "Online/COD delivery end time in minutes from midnight (0-1439, supports overnight)." },
+        "deliveryTimeEnforced": { "type": "boolean", "description": "When true, customers can only place delivery orders between delivery start and end time." },
+        "staffAutoLockEnabled": { "type": "boolean", "description": "Automatically locks Staff & Rider app after restaurant closing grace period." },
+        "staffAutoLockGraceMinutes": { "type": "integer", "description": "Minutes after restaurant close before staff app auto-locks (default 60 = 1 hour)." },
+        "staffRequireOwnerTimePermission": { "type": "boolean", "description": "When true, Owner must grant an active timed permission window for staff to use the app." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
@@ -60,6 +104,8 @@
         "roleLabel": { "type": "string", "enum": ["CUSTOMER", "RIDER", "STAFF", "MANAGER", "OWNER"] },
         "loyaltyPoints": { "type": "integer" },
         "notificationsEnabled": { "type": "boolean" },
+        "blocked": { "type": "boolean", "description": "Whether Owner has blocked this customer/user account." },
+        "blockedReason": { "type": "string", "description": "Optional reason shown when account is blocked by Owner." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -77,6 +123,7 @@
         "pricePkr": { "type": "integer" },
         "varietiesDetail": { "type": "string", "description": "Encoded list of up to 4 dish varieties and PKR rates (Label||PricePkr per line)." },
         "imageKey": { "type": "string" },
+        "photoBase64": { "type": "string", "description": "Compressed JPEG Base64 custom photo for this dish." },
         "dailySpecial": { "type": "boolean" },
         "available": { "type": "boolean" },
         "spiceLevel": { "type": "string", "enum": ["MILD", "MEDIUM", "SPICY"] },
@@ -88,7 +135,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Cash on Delivery (COD) customer order with real-time fulfillment status.",
+      "description": "Cash on Delivery (COD) and Table Dine-In order with real-time fulfillment status.",
       "type": "object",
       "properties": {
         "orderNumber": { "type": "string" },
@@ -111,6 +158,14 @@
         "subtotalPkr": { "type": "integer" },
         "loyaltyPointsRedeemed": { "type": "integer" },
         "discountPkr": { "type": "integer" },
+        "discountLabel": { "type": "string" },
+        "promoCode": { "type": "string" },
+        "deliveryFeePkr": { "type": "integer" },
+        "serviceChargePercent": { "type": "integer" },
+        "serviceChargePkr": { "type": "integer" },
+        "taxLabel": { "type": "string" },
+        "taxPercent": { "type": "integer" },
+        "taxPkr": { "type": "integer" },
         "totalPkr": { "type": "integer" },
         "paymentMethod": { "type": "string", "enum": ["COD", "CASH_COUNTER"] },
         "status": { "type": "string", "enum": ["PLACED", "CONFIRMED", "GRILLING", "READY", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"] },
@@ -168,16 +223,29 @@
         "fullName": { "type": "string" },
         "roleTier": { "type": "string", "enum": ["RIDER", "STAFF", "MANAGER", "OWNER"] },
         "phone": { "type": "string" },
+        "cnicNumber": { "type": "string", "description": "13-digit Pakistani CNIC ID number (XXXXX-XXXXXXX-X)." },
+        "profilePhotoBase64": { "type": "string", "description": "Compressed JPEG Base64 of employee profile photo." },
+        "cnicFrontPhotoBase64": { "type": "string", "description": "Compressed JPEG Base64 of CNIC front photo." },
+        "cnicBackPhotoBase64": { "type": "string", "description": "Compressed JPEG Base64 of CNIC back photo." },
         "vehicleInfo": { "type": "string" },
         "credHash": { "type": "string" },
         "linkedUid": { "type": "string" },
         "monthlySalaryPkr": { "type": "integer" },
+        "dailyWagePkr": { "type": "integer" },
+        "salaryCycle": { "type": "string", "enum": ["MONTHLY", "DAILY"] },
         "salaryStatus": { "type": "string", "enum": ["PAID", "PENDING"] },
         "loyaltyPoints": { "type": "integer" },
         "shiftSummary": { "type": "string" },
         "scheduleDays": { "type": "string" },
         "ordersHandledCount": { "type": "integer" },
         "active": { "type": "boolean" },
+        "blocked": { "type": "boolean", "description": "Whether Owner has blocked this staff member or rider from app access." },
+        "blockedReason": { "type": "string", "description": "Optional reason for staff block." },
+        "accessGrantStartMillis": { "type": "integer", "description": "Owner-granted timed access start timestamp in epoch ms." },
+        "accessGrantUntilMillis": { "type": "integer", "description": "Owner-granted timed access expiry timestamp in epoch ms." },
+        "allowedStartMinutes": { "type": "integer", "description": "Optional daily Owner-approved start minute (0-1439, -1 = none)." },
+        "allowedEndMinutes": { "type": "integer", "description": "Optional daily Owner-approved end minute (0-1439, -1 = none)." },
+        "accessGrantedByNote": { "type": "string", "description": "Optional Owner note for timed staff access permission." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -185,12 +253,16 @@
     },
     "ExpenseEntry": {
       "title": "ExpenseEntry",
-      "description": "Daily and monthly restaurant operating expense in PKR.",
+      "description": "Daily and monthly restaurant operating expense in PKR with vendor details.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
         "category": { "type": "string", "enum": ["INGREDIENTS", "CHARCOAL_FUEL", "UTILITIES", "SALARIES", "MAINTENANCE", "OTHER"] },
         "amountPkr": { "type": "integer" },
+        "vendorName": { "type": "string" },
+        "vendorPhone": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "CREDIT", "PARTIAL"] },
         "dateKey": { "type": "string" },
         "monthKey": { "type": "string" },
         "notes": { "type": "string" },
@@ -257,16 +329,74 @@
         "code": { "type": "string" },
         "displayLabel": { "type": "string" },
         "displayOrder": { "type": "integer" },
+        "photoBase64": { "type": "string", "description": "Compressed JPEG Base64 custom photo for this menu category." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["catalogType", "code", "displayLabel", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "StaffDutyLog": {
+      "title": "StaffDutyLog",
+      "description": "Daily staff duty, shift, clock-in/out, absentee, and day-off attendance record for 1-month duty sheets.",
+      "type": "object",
+      "properties": {
+        "staffDocId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "staffName": { "type": "string" },
+        "roleTier": { "type": "string", "enum": ["RIDER", "STAFF", "MANAGER", "OWNER"] },
+        "linkedUid": { "type": "string" },
+        "dateKey": { "type": "string", "description": "ISO date yyyy-MM-dd" },
+        "monthKey": { "type": "string", "description": "Month key yyyy-MM" },
+        "shiftType": { "type": "string", "enum": ["MORNING", "EVENING", "NIGHT", "FULL_DAY", "SPLIT"] },
+        "status": { "type": "string", "enum": ["PRESENT", "LATE", "HALF_DAY", "ABSENT", "DAY_OFF"] },
+        "clockInTime": { "type": "string", "description": "Clock-in time HH:mm" },
+        "clockOutTime": { "type": "string", "description": "Clock-out time HH:mm" },
+        "workedMinutes": { "type": "integer" },
+        "notes": { "type": "string" },
+        "markedByUid": { "type": "string" },
+        "markedByRole": { "type": "string", "enum": ["RIDER", "STAFF", "MANAGER", "OWNER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffDocId", "staffId", "staffName", "roleTier", "linkedUid", "dateKey", "monthKey", "shiftType", "status", "clockInTime", "clockOutTime", "workedMinutes", "notes", "markedByUid", "markedByRole", "createdAt", "updatedAt"]
+    },
+    "StaffSalaryPayout": {
+      "title": "StaffSalaryPayout",
+      "description": "Monthly and daily staff salary disbursement, advance, bonus, and deduction record.",
+      "type": "object",
+      "properties": {
+        "staffDocId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "staffName": { "type": "string" },
+        "roleTier": { "type": "string", "enum": ["RIDER", "STAFF", "MANAGER", "OWNER"] },
+        "linkedUid": { "type": "string" },
+        "payCycle": { "type": "string", "enum": ["DAILY", "MONTHLY"] },
+        "periodKey": { "type": "string", "description": "yyyy-MM-dd for DAILY or yyyy-MM for MONTHLY" },
+        "dateKey": { "type": "string", "description": "Payout date yyyy-MM-dd" },
+        "monthKey": { "type": "string", "description": "Payout month yyyy-MM" },
+        "baseAmountPkr": { "type": "integer" },
+        "presentDays": { "type": "integer" },
+        "halfDays": { "type": "integer" },
+        "absentDays": { "type": "integer" },
+        "dayOffDays": { "type": "integer" },
+        "bonusPkr": { "type": "integer" },
+        "advanceOrDeductionPkr": { "type": "integer" },
+        "netPaidPkr": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "EASYPAISA_JAZZCASH"] },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "ADVANCE", "PARTIAL"] },
+        "notes": { "type": "string" },
+        "paidByUid": { "type": "string" },
+        "paidByRole": { "type": "string", "enum": ["MANAGER", "OWNER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffDocId", "staffId", "staffName", "roleTier", "linkedUid", "payCycle", "periodKey", "dateKey", "monthKey", "baseAmountPkr", "presentDays", "halfDays", "absentDays", "dayOffDays", "bonusPkr", "advanceOrDeductionPkr", "netPaidPkr", "paymentMethod", "paymentStatus", "notes", "paidByUid", "paidByRole", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/restaurantConfig/{configId}": {
       "schema": { "$ref": "#/entities/RestaurantConfig" },
-      "description": "Singleton restaurant settings document at oak_and_smoke."
+      "description": "Singleton restaurant settings, App Control Panel, Loyalty, and Discount config at oak_and_smoke."
     },
     "/roleGrants/{userId}": {
       "schema": { "$ref": "#/entities/RoleGrant" },
@@ -286,7 +416,7 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Cash on Delivery orders with real-time kitchen and delivery statuses."
+      "description": "Cash on Delivery and Dine-In orders with real-time kitchen and delivery statuses."
     },
     "/reservations/{reservationId}": {
       "schema": { "$ref": "#/entities/Reservation" },
@@ -302,7 +432,7 @@
     },
     "/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ExpenseEntry" },
-      "description": "Daily and monthly restaurant expenses in PKR."
+      "description": "Daily and monthly restaurant expenses in PKR with vendor details."
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackEntry" },
@@ -319,6 +449,14 @@
     "/menuCategories/{categoryId}": {
       "schema": { "$ref": "#/entities/MenuCategoryRecord" },
       "description": "Admin-managed dynamic menu categories."
+    },
+    "/staffDutyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StaffDutyLog" },
+      "description": "Daily staff duty, shift, IN/OUT, absentee, and day-off attendance records for 1-month sheets."
+    },
+    "/staffSalaryPayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/StaffSalaryPayout" },
+      "description": "Monthly and daily staff salary payouts, advances, bonuses, and deductions."
     }
   }
 }

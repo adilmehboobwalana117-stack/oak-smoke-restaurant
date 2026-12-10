@@ -27,10 +27,19 @@ object IncomingOrderAlarmController {
     private var activeVibrator: Vibrator? = null
     private var isRinging = false
     private var watchdogRunnable: Runnable? = null
+    private var autoStopRunnable: Runnable? = null
 
-    fun startContinuousAlarm(context: Context) {
+    fun isCurrentlyRinging(): Boolean = isRinging
+
+    fun startContinuousAlarm(context: Context, durationSeconds: Int = DEFAULT_ALARM_DURATION_SECONDS) {
         val appContext = context.applicationContext
+        val safeDurationMs = durationSeconds.coerceIn(15, 600) * 1000L
         mainHandler.post {
+            autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+            val stopTask = Runnable { stopAlarm() }
+            autoStopRunnable = stopTask
+            mainHandler.postDelayed(stopTask, safeDurationMs)
+
             if (isRinging) return@post
             isRinging = true
             startRingtoneOrTone(appContext)
@@ -43,6 +52,8 @@ object IncomingOrderAlarmController {
             isRinging = false
             watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
             watchdogRunnable = null
+            autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoStopRunnable = null
             stopAudioAndVibrationInternal()
         }
     }

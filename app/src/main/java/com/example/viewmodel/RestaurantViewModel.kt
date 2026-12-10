@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,8 +8,10 @@ import com.example.data.AdminFinanceRepository
 import com.example.data.CartLine
 import com.example.data.DiningTable
 import com.example.data.DishVariety
+import com.example.data.DutyAttendanceStatus
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseEntry
+import com.example.data.ExpensePaymentStatus
 import com.example.data.FeedbackCategory
 import com.example.data.FeedbackEntry
 import com.example.data.InventoryCategory
@@ -16,6 +19,7 @@ import com.example.data.InventoryItem
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
 import com.example.data.NotificationItem
+import com.example.data.OfflinePosVault
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
@@ -24,15 +28,29 @@ import com.example.data.ReservationStatus
 import com.example.data.RestaurantConfig
 import com.example.data.RestaurantRepository
 import com.example.data.RoleGrant
+import com.example.data.SalaryCycle
+import com.example.data.SalaryPaymentMethod
+import com.example.data.SalaryPayoutStatus
+import com.example.data.SavedThermalPrinter
 import com.example.data.SeatingZone
 import com.example.data.SpiceLevel
+import com.example.data.StaffDutyLog
 import com.example.data.StaffMember
+import com.example.data.StaffSalaryPayout
+import com.example.data.StaffShiftType
 import com.example.data.UserProfile
 import com.example.data.UserRoleTier
+import com.example.data.computeStaffCredHash
+import com.example.data.currentMonthKey
+import com.example.data.currentTimeHHmm
 import com.example.data.defaultMenuCategories
 import com.example.data.encodeDishVarieties
+import com.example.data.evaluateDeliveryAvailability
+import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCartLines
+import com.example.data.shiftMonthKey
+import com.example.data.todayDateKey
 import com.example.services.FinancialReportService
 import com.example.services.FinancialReportSnapshot
 import com.example.services.IncomingOrderAlarmController
@@ -72,6 +90,7 @@ sealed interface UiState<out T> {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RestaurantViewModel(
+    private val appContext: Context,
     private val repo: RestaurantRepository,
     private val adminRepo: AdminFinanceRepository,
     private val connectivityObserver: NetworkConnectivityObserver,
@@ -196,13 +215,32 @@ class RestaurantViewModel(
         repo.observeCustomerFeedback(currentUserId)
             .toSafeStateFlow(emptyList(), "customerFeedback")
 
+    // Offline Vault queued orders & expenses (merged seamlessly into Kitchen Queue & Reports)
+    private val _queuedOfflineOrders = MutableStateFlow(OfflinePosVault.loadQueuedOfflineOrders(appContext))
+    val queuedOfflineOrders: StateFlow<List<OrderRecord>> = _queuedOfflineOrders.asStateFlow()
+
+    private val _queuedOfflineExpenses = MutableStateFlow(OfflinePosVault.loadQueuedOfflineExpenses(appContext))
+    val queuedOfflineExpenses: StateFlow<List<ExpenseEntry>> = _queuedOfflineExpenses.asStateFlow()
+
+    private val _savedThermalPrinter = MutableStateFlow(OfflinePosVault.loadPrinterPreference(appContext))
+    val savedThermalPrinter: StateFlow<SavedThermalPrinter?> = _savedThermalPrinter.asStateFlow()
+
+    private val _selectedDutyMonthKey = MutableStateFlow(currentMonthKey())
+    val selectedDutyMonthKey: StateFlow<String> = _selectedDutyMonthKey.asStateFlow()
+
     // Role-gated Rider, Staff & Owner streams (ONLY attach after role elevation!)
-    val allOrders: StateFlow<List<OrderRecord>> = effectiveRole
+    private val cloudAllOrders: StateFlow<List<OrderRecord>> = effectiveRole
         .flatMapLatest { role ->
             if (role != UserRoleTier.CUSTOMER) repo.observeAllOrders(currentUserId)
             else flowOf(emptyList())
         }
         .toSafeStateFlow(emptyList(), "allOrders")
+
+    val allOrders: StateFlow<List<OrderRecord>> = combine(cloudAllOrders, _queuedOfflineOrders) { cloud, local ->
+        val cloudIds = cloud.map { it.id }.toSet()
+        val onlyLocal = local.filter { it.id !in cloudIds }
+        (onlyLocal + cloud).sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     // 3-Minute Continuous Incoming Order Sound Alarm state (Owner, Manager & Staff)
     val pendingIncomingOrders: StateFlow<List<OrderRecord>> =
@@ -298,19 +336,48 @@ class RestaurantViewModel(
         .map { members -> members.filter { it.roleTier == UserRoleTier.RIDER.name } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val expenses: StateFlow<List<ExpenseEntry>> = effectiveRole
+    private val cloudExpenses: StateFlow<List<ExpenseEntry>> = effectiveRole
         .flatMapLatest { role ->
             if (role == UserRoleTier.OWNER || role == UserRoleTier.MANAGER) adminRepo.observeExpenses(currentUserId)
             else flowOf(emptyList())
         }
         .toSafeStateFlow(emptyList(), "expenses")
 
+    val expenses: StateFlow<List<ExpenseEntry>> = combine(cloudExpenses, _queuedOfflineExpenses) { cloud, local ->
+        val cloudIds = cloud.map { it.id }.toSet()
+        val onlyLocal = local.filter { it.id !in cloudIds }
+        (onlyLocal + cloud).sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // Both Owner & Manager have full control over Customer Loyalty Directory
     val allUsers: StateFlow<List<UserProfile>> = effectiveRole
         .flatMapLatest { role ->
-            if (role == UserRoleTier.OWNER) adminRepo.observeAllUsers(currentUserId)
+            if (role == UserRoleTier.OWNER || role == UserRoleTier.MANAGER) adminRepo.observeAllUsers(currentUserId)
             else flowOf(emptyList())
         }
         .toSafeStateFlow(emptyList(), "allUsers")
+
+    // 1-Month Staff Duty & Attendance Logs (Owner/Manager sees all; Staff/Rider sees own)
+    val monthlyDutyLogs: StateFlow<List<StaffDutyLog>> = combine(effectiveRole, _selectedDutyMonthKey) { role, month ->
+        role to month
+    }.flatMapLatest { (role, month) ->
+        when (role) {
+            UserRoleTier.OWNER, UserRoleTier.MANAGER -> adminRepo.observeAllDutyLogsForMonth(currentUserId, month)
+            UserRoleTier.STAFF, UserRoleTier.RIDER -> adminRepo.observeOwnDutyLogsForMonth(currentUserId, month)
+            UserRoleTier.CUSTOMER -> flowOf(emptyList())
+        }
+    }.toSafeStateFlow(emptyList(), "staffDutyLogs")
+
+    // Monthly & Daily Staff Salary Payouts (Owner/Manager sees all; Staff/Rider sees own slips)
+    val salaryPayouts: StateFlow<List<StaffSalaryPayout>> = effectiveRole
+        .flatMapLatest { role ->
+            when (role) {
+                UserRoleTier.OWNER, UserRoleTier.MANAGER -> adminRepo.observeAllSalaryPayouts(currentUserId)
+                UserRoleTier.STAFF, UserRoleTier.RIDER -> adminRepo.observeOwnSalaryPayouts(currentUserId)
+                UserRoleTier.CUSTOMER -> flowOf(emptyList())
+            }
+        }
+        .toSafeStateFlow(emptyList(), "staffSalaryPayouts")
 
     private val personalNotifs: Flow<List<NotificationItem>> =
         repo.observePersonalNotifications(currentUserId)
@@ -362,9 +429,47 @@ class RestaurantViewModel(
             FinancialReportService.buildMonthlyTrends(ord, exp)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    private fun activeAlarmDurationSec(): Int =
+        (config.value?.incomingOrderAlarmSeconds?.toInt() ?: ORDER_ALARM_DURATION_SEC).coerceIn(15, 600)
+
     init {
         viewModelScope.launch {
             repo.ensureUserProfileExists(userDisplayName, userEmail)
+        }
+        // Auto-cache menu, tables, categories, staff credentials, and config into OfflinePosVault for zero-internet POS
+        viewModelScope.launch {
+            menuItems.collect { items -> if (items.isNotEmpty()) OfflinePosVault.cacheMenuItems(appContext, items) }
+        }
+        viewModelScope.launch {
+            diningTables.collect { tbls -> if (tbls.isNotEmpty()) OfflinePosVault.cacheDiningTables(appContext, tbls) }
+        }
+        viewModelScope.launch {
+            menuCategories.collect { cats -> if (cats.isNotEmpty()) OfflinePosVault.cacheCategories(appContext, cats) }
+        }
+        viewModelScope.launch {
+            allStaffMembers.collect { members -> if (members.isNotEmpty()) OfflinePosVault.cacheStaffCredentials(appContext, members) }
+        }
+        viewModelScope.launch {
+            ownStaffRecord.collect { own ->
+                if (own != null) OfflinePosVault.cacheStaffCredentials(appContext, listOf(own))
+            }
+        }
+        viewModelScope.launch {
+            config.collect { cfg ->
+                if (cfg != null) {
+                    OfflinePosVault.cacheRestaurantConfig(appContext, cfg)
+                    _orderAlarmEnabled.value = cfg.incomingOrderAlarmEnabled
+                }
+            }
+        }
+        // Auto-sync any queued offline orders/expenses from OfflinePosVault whenever device is online & elevated
+        viewModelScope.launch {
+            combine(isOnline, effectiveRole) { online, role -> online to role }
+                .collect { (online, role) ->
+                    if (online && role != UserRoleTier.CUSTOMER) {
+                        syncQueuedOfflineDataNow(silent = true)
+                    }
+                }
         }
         viewModelScope.launch {
             pendingIncomingOrders.collect { pending ->
@@ -382,27 +487,69 @@ class RestaurantViewModel(
 
                 val brandNewOrders = pending.filter { it.id !in knownIncomingOrderIds }
                 knownIncomingOrderIds.addAll(currentIds)
+                val targetDuration = activeAlarmDurationSec()
 
                 if (!hasSeenFirstIncomingBatch) {
                     hasSeenFirstIncomingBatch = true
                     val nowSec = System.currentTimeMillis() / 1000L
                     val newestSec = pending.firstOrNull()?.createdAt?.seconds ?: nowSec
                     val ageSec = (nowSec - newestSec).coerceAtLeast(0L).toInt()
-                    val remaining = (ORDER_ALARM_DURATION_SEC - ageSec).coerceIn(0, ORDER_ALARM_DURATION_SEC)
+                    val remaining = (targetDuration - ageSec).coerceIn(0, targetDuration)
                     if (remaining > 0 && _orderAlarmEnabled.value) {
                         startAlarmCountdown(remaining)
                     }
                 } else if (brandNewOrders.isNotEmpty() && _orderAlarmEnabled.value) {
                     _isTestAlarmActive.value = false
-                    startAlarmCountdown(ORDER_ALARM_DURATION_SEC)
+                    startAlarmCountdown(targetDuration)
                 }
+            }
+        }
+    }
+
+    fun updateThermalPrinter(printer: SavedThermalPrinter?) {
+        OfflinePosVault.savePrinterPreference(appContext, printer)
+        _savedThermalPrinter.value = printer
+    }
+
+    fun syncQueuedOfflineDataNow(silent: Boolean = false) {
+        viewModelScope.launch {
+            val orders = OfflinePosVault.loadQueuedOfflineOrders(appContext)
+            val exps = OfflinePosVault.loadQueuedOfflineExpenses(appContext)
+            if (orders.isEmpty() && exps.isEmpty()) {
+                if (!silent) _snackbarMessage.value = "All offline orders & expenses are already synced."
+                return@launch
+            }
+            var syncedOrders = 0
+            orders.forEach { ord ->
+                adminRepo.syncOfflineOrderToCloud(ord).onSuccess {
+                    OfflinePosVault.removeQueuedOfflineOrder(appContext, ord.id)
+                    syncedOrders++
+                }
+            }
+            var syncedExps = 0
+            val role = effectiveRole.value
+            if (role == UserRoleTier.OWNER || role == UserRoleTier.MANAGER) {
+                exps.forEach { exp ->
+                    adminRepo.syncOfflineExpenseToCloud(exp).onSuccess {
+                        OfflinePosVault.removeQueuedOfflineExpense(appContext, exp.id)
+                        syncedExps++
+                    }
+                }
+            }
+            _queuedOfflineOrders.value = OfflinePosVault.loadQueuedOfflineOrders(appContext)
+            _queuedOfflineExpenses.value = OfflinePosVault.loadQueuedOfflineExpenses(appContext)
+            if (syncedOrders > 0 || syncedExps > 0) {
+                _snackbarMessage.value = "Synced $syncedOrders offline order(s) & $syncedExps expense(s) to cloud!"
+            } else if (!silent) {
+                _snackbarMessage.value = "Offline queue still pending internet connection."
             }
         }
     }
 
     private fun startAlarmCountdown(seconds: Int) {
         alarmCountdownJob?.cancel()
-        _alarmRemainingSeconds.value = seconds.coerceIn(0, ORDER_ALARM_DURATION_SEC)
+        val maxDur = activeAlarmDurationSec()
+        _alarmRemainingSeconds.value = seconds.coerceIn(0, maxDur)
         alarmCountdownJob = viewModelScope.launch {
             while (_alarmRemainingSeconds.value > 0) {
                 delay(1000L)
@@ -579,9 +726,27 @@ class RestaurantViewModel(
         locationLabel: String,
         hasLocation: Boolean,
         redeemPoints: Long,
+        extraDiscountPkr: Long = 0L,
+        discountLabel: String = "",
+        promoCode: String = "",
+        deliveryFeePkr: Long = 0L,
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         notes: String,
         onPlaced: () -> Unit
     ) {
+        if (effectiveRole.value != UserRoleTier.OWNER && userProfile.value?.blocked == true) {
+            _snackbarMessage.value = "Your account has been blocked by the restaurant Owner."
+            return
+        }
+        val deliveryCheck = evaluateDeliveryAvailability(config.value)
+        if (!deliveryCheck.allowed) {
+            _snackbarMessage.value = deliveryCheck.reason
+            return
+        }
         val lines = cartLines.value
         val currentPts = userProfile.value?.loyaltyPoints ?: 0L
         val pointValue = config.value?.loyaltyPointValuePkr ?: 5L
@@ -600,6 +765,15 @@ class RestaurantViewModel(
                     redeemPoints = redeemPoints,
                     currentLoyaltyPoints = currentPts,
                     pointValuePkr = pointValue,
+                    extraDiscountPkr = extraDiscountPkr,
+                    discountLabel = discountLabel,
+                    promoCode = promoCode,
+                    deliveryFeePkr = deliveryFeePkr,
+                    serviceChargePercent = serviceChargePercent,
+                    serviceChargePkr = serviceChargePkr,
+                    taxLabel = taxLabel,
+                    taxPercent = taxPercent,
+                    taxPkr = taxPkr,
                     notes = notes
                 )
                 res.onSuccess { orderNum ->
@@ -620,6 +794,14 @@ class RestaurantViewModel(
         customerName: String,
         customerPhone: String,
         redeemPoints: Long,
+        extraDiscountPkr: Long = 0L,
+        discountLabel: String = "",
+        promoCode: String = "",
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         notes: String,
         onPlaced: () -> Unit
     ) {
@@ -637,6 +819,14 @@ class RestaurantViewModel(
                     redeemPoints = redeemPoints,
                     currentLoyaltyPoints = currentPts,
                     pointValuePkr = pointValue,
+                    extraDiscountPkr = extraDiscountPkr,
+                    discountLabel = discountLabel,
+                    promoCode = promoCode,
+                    serviceChargePercent = serviceChargePercent,
+                    serviceChargePkr = serviceChargePkr,
+                    taxLabel = taxLabel,
+                    taxPercent = taxPercent,
+                    taxPkr = taxPkr,
                     notes = notes
                 )
                 res.onSuccess { orderNum ->
@@ -737,6 +927,16 @@ class RestaurantViewModel(
             try {
                 val res = repo.unlockStaffPortal(staffId, passcode)
                 res.onSuccess { role ->
+                    // Cache SHA-256 hash locally so this staff member can also unlock Offline POS with zero internet
+                    OfflinePosVault.cacheSingleStaffCredential(
+                        context = appContext,
+                        staffDocId = roleGrant.value?.staffDocId ?: "cached_${staffId.trim()}",
+                        staffId = staffId.trim(),
+                        fullName = userDisplayName.ifBlank { staffId.trim() },
+                        roleTier = role.name,
+                        credHash = computeStaffCredHash(staffId, passcode),
+                        active = true
+                    )
                     _portalMode.value = when (role) {
                         UserRoleTier.OWNER, UserRoleTier.MANAGER -> PortalMode.OWNER
                         UserRoleTier.RIDER -> PortalMode.RIDER
@@ -769,6 +969,14 @@ class RestaurantViewModel(
         deliveryAddress: String,
         cartLines: List<CartLine>,
         notes: String,
+        discountPkr: Long = 0L,
+        discountLabel: String = "",
+        deliveryFeePkr: Long = 0L,
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         onCreated: (OrderRecord, Boolean) -> Unit
     ) {
         val staffId = roleGrant.value?.staffId?.ifBlank { if (isBootstrapAdmin) "OWNER" else "STAFF" } ?: "STAFF"
@@ -785,9 +993,21 @@ class RestaurantViewModel(
                     cartLines = cartLines,
                     staffId = staffId,
                     notes = notes,
+                    discountPkr = discountPkr,
+                    discountLabel = discountLabel,
+                    deliveryFeePkr = deliveryFeePkr,
+                    serviceChargePercent = serviceChargePercent,
+                    serviceChargePkr = serviceChargePkr,
+                    taxLabel = taxLabel,
+                    taxPercent = taxPercent,
+                    taxPkr = taxPkr,
                     isOnline = onlineNow
                 )
                 res.onSuccess { submission ->
+                    if (!submission.syncedOnline) {
+                        OfflinePosVault.enqueueOfflineOrder(appContext, submission.order)
+                        _queuedOfflineOrders.value = OfflinePosVault.loadQueuedOfflineOrders(appContext)
+                    }
                     _snackbarMessage.value = if (submission.syncedOnline) {
                         "Order ${submission.order.orderNumber} sent direct to Kitchen (Synced Online)!"
                     } else {
@@ -806,10 +1026,25 @@ class RestaurantViewModel(
     fun advanceOrderStatus(order: OrderRecord, nextStatus: OrderStatus) {
         val staffId = roleGrant.value?.staffId?.ifBlank { if (isBootstrapAdmin) "OWNER" else "STAFF" } ?: "STAFF"
         val staffDocId = roleGrant.value?.staffDocId ?: ownStaffRecord.value?.id.orEmpty()
-        val earnRate = config.value?.loyaltyEarnPer100Pkr ?: 1L
+        val cfg = config.value
+        val earnRate = cfg?.loyaltyEarnPer100Pkr ?: 1L
+        val loyaltyEnabled = cfg?.loyaltyEnabled ?: true
+        val minOrderLoyalty = cfg?.minOrderForLoyaltyPkr ?: 500L
+        val staffBonusPts = cfg?.staffLoyaltyPerOrder ?: 2L
         val riderName = ownStaffRecord.value?.fullName?.ifBlank { userDisplayName } ?: userDisplayName
         val riderPhone = ownStaffRecord.value?.phone.orEmpty()
         val onlineNow = isOnline.value
+
+        // If this order is sitting in the OfflinePosVault queue, update its status locally right away
+        if (_queuedOfflineOrders.value.any { it.id == order.id }) {
+            OfflinePosVault.updateQueuedOfflineOrderStatus(appContext, order.id, nextStatus, staffId)
+            _queuedOfflineOrders.value = OfflinePosVault.loadQueuedOfflineOrders(appContext)
+            if (!onlineNow) {
+                _snackbarMessage.value = "Offline Order ${order.orderNumber} -> ${nextStatus.displayLabel}"
+                return
+            }
+        }
+
         viewModelScope.launch {
             _isBusy.value = true
             try {
@@ -819,6 +1054,9 @@ class RestaurantViewModel(
                     staffId = staffId,
                     staffDocId = staffDocId,
                     earnPer100Pkr = earnRate,
+                    loyaltyEnabled = loyaltyEnabled,
+                    minOrderForLoyaltyPkr = minOrderLoyalty,
+                    staffLoyaltyPerOrder = staffBonusPts,
                     riderName = riderName,
                     riderPhone = riderPhone,
                     isOnline = onlineNow
@@ -881,6 +1119,7 @@ class RestaurantViewModel(
         pricePkr: Long,
         varieties: List<DishVariety>,
         imageKey: String,
+        photoBase64: String = "",
         dailySpecial: Boolean,
         available: Boolean,
         spiceLevel: SpiceLevel,
@@ -896,6 +1135,7 @@ class RestaurantViewModel(
                 pricePkr = pricePkr,
                 varieties = varieties,
                 imageKey = imageKey,
+                photoBase64 = photoBase64,
                 dailySpecial = dailySpecial,
                 available = available,
                 spiceLevel = spiceLevel,
@@ -909,7 +1149,7 @@ class RestaurantViewModel(
         runMutation("Dish removed from menu") { adminRepo.deleteMenuItem(itemId) }
     }
 
-    fun addMenuCategory(label: String) {
+    fun addMenuCategory(label: String, photoBase64: String = "") {
         val currentRaw = rawMenuCategories.value
         val nextOrder = (menuCategories.value.maxOfOrNull { it.displayOrder } ?: 0L) + 1L
         runMutation("Added category: ${label.trim()}") {
@@ -917,7 +1157,17 @@ class RestaurantViewModel(
             if (currentRaw.isEmpty()) {
                 adminRepo.seedStarterCategoriesIfNeeded(emptyList())
             }
-            adminRepo.addMenuCategory(label, nextOrder)
+            adminRepo.addMenuCategory(label, nextOrder, photoBase64)
+        }
+    }
+
+    fun updateMenuCategory(category: MenuCategoryRecord, newLabel: String, photoBase64: String) {
+        val currentRaw = rawMenuCategories.value
+        runMutation("Updated category: ${newLabel.trim()}") {
+            if (currentRaw.isEmpty()) {
+                adminRepo.seedStarterCategoriesIfNeeded(emptyList())
+            }
+            adminRepo.updateMenuCategory(category, newLabel, photoBase64)
         }
     }
 
@@ -996,7 +1246,13 @@ class RestaurantViewModel(
         loyaltyPoints: Long,
         active: Boolean,
         phone: String = "",
-        vehicleInfo: String = ""
+        vehicleInfo: String = "",
+        dailyWagePkr: Long = 0L,
+        salaryCycle: SalaryCycle = SalaryCycle.MONTHLY,
+        cnicNumber: String = "",
+        profilePhotoBase64: String = "",
+        cnicFrontPhotoBase64: String = "",
+        cnicBackPhotoBase64: String = ""
     ) {
         val label = if (roleTier == UserRoleTier.RIDER) "Rider" else "Staff"
         runMutation(if (existing == null) "Created $label $staffId" else "Updated $fullName") {
@@ -1012,7 +1268,13 @@ class RestaurantViewModel(
                 loyaltyPoints = loyaltyPoints,
                 active = active,
                 phone = phone,
-                vehicleInfo = vehicleInfo
+                vehicleInfo = vehicleInfo,
+                dailyWagePkr = dailyWagePkr,
+                salaryCycle = salaryCycle,
+                cnicNumber = cnicNumber,
+                profilePhotoBase64 = profilePhotoBase64,
+                cnicFrontPhotoBase64 = cnicFrontPhotoBase64,
+                cnicBackPhotoBase64 = cnicBackPhotoBase64
             )
         }
     }
@@ -1020,6 +1282,66 @@ class RestaurantViewModel(
     fun payStaffSalary(staff: StaffMember, logExpense: Boolean) {
         runMutation("Marked ${staff.fullName}'s salary as Paid") {
             adminRepo.recordStaffSalaryPayout(staff, logExpense)
+        }
+    }
+
+    fun disburseStaffSalary(
+        staff: StaffMember,
+        payCycle: SalaryCycle,
+        periodKey: String,
+        baseAmountPkr: Long,
+        presentDays: Int,
+        halfDays: Int,
+        absentDays: Int,
+        dayOffDays: Int,
+        bonusPkr: Long,
+        advanceOrDeductionPkr: Long,
+        netPaidPkr: Long,
+        paymentMethod: SalaryPaymentMethod,
+        paymentStatus: SalaryPayoutStatus,
+        notes: String,
+        alsoLogExpense: Boolean,
+        onSaved: (StaffSalaryPayout) -> Unit = {}
+    ) {
+        val role = effectiveRole.value
+        val onlineNow = isOnline.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.disburseStaffSalary(
+                    staff = staff,
+                    payCycle = payCycle,
+                    periodKey = periodKey,
+                    baseAmountPkr = baseAmountPkr,
+                    presentDays = presentDays,
+                    halfDays = halfDays,
+                    absentDays = absentDays,
+                    dayOffDays = dayOffDays,
+                    bonusPkr = bonusPkr,
+                    advanceOrDeductionPkr = advanceOrDeductionPkr,
+                    netPaidPkr = netPaidPkr,
+                    paymentMethod = paymentMethod,
+                    paymentStatus = paymentStatus,
+                    notes = notes,
+                    paidByRole = role,
+                    alsoLogExpense = alsoLogExpense,
+                    isOnline = onlineNow
+                ).onSuccess { saved ->
+                    val label = if (payCycle == SalaryCycle.DAILY) "Daily Wage" else "Monthly Salary"
+                    _snackbarMessage.value = "$label ${formatPkr(saved.netPaidPkr)} paid to ${staff.fullName}!"
+                    onSaved(saved)
+                }.onFailure { err ->
+                    _errorMessage.value = err.message ?: "Unable to record salary payout."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteSalaryPayout(payoutId: String) {
+        runMutation("Deleted salary payout record") {
+            adminRepo.deleteSalaryPayout(payoutId)
         }
     }
 
@@ -1035,13 +1357,63 @@ class RestaurantViewModel(
         }
     }
 
-    fun addExpense(title: String, category: ExpenseCategory, amountPkr: Long, notes: String) {
-        runMutation("Logged expense: $title") {
-            adminRepo.addExpense(title, category, amountPkr, notes)
+    fun addExpense(
+        title: String,
+        category: ExpenseCategory,
+        amountPkr: Long,
+        notes: String,
+        vendorName: String = "",
+        vendorPhone: String = "",
+        invoiceNumber: String = "",
+        paymentStatus: ExpensePaymentStatus = ExpensePaymentStatus.PAID,
+        dateKey: String = todayDateKey()
+    ) {
+        val monthKey = dateKey.take(7).ifBlank { currentMonthKey() }
+        val onlineNow = isOnline.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = adminRepo.addExpense(
+                    title = title,
+                    category = category,
+                    amountPkr = amountPkr,
+                    notes = notes,
+                    vendorName = vendorName,
+                    vendorPhone = vendorPhone,
+                    invoiceNumber = invoiceNumber,
+                    paymentStatus = paymentStatus,
+                    dateKey = dateKey,
+                    monthKey = monthKey,
+                    isOnline = onlineNow
+                )
+                res.onSuccess { synced ->
+                    _snackbarMessage.value = if (synced) {
+                        "Logged expense: $title${if (vendorName.isNotBlank()) " ($vendorName)" else ""}"
+                    } else {
+                        "Expense saved OFFLINE — included in reports & auto-syncs online!"
+                    }
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Unable to log expense."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun updateExpensePaymentStatus(expenseId: String, status: ExpensePaymentStatus) {
+        runMutation("Marked vendor invoice as ${status.displayLabel}") {
+            adminRepo.updateExpensePaymentStatus(expenseId, status)
         }
     }
 
     fun deleteExpense(expenseId: String) {
+        if (_queuedOfflineExpenses.value.any { it.id == expenseId }) {
+            OfflinePosVault.removeQueuedOfflineExpense(appContext, expenseId)
+            _queuedOfflineExpenses.value = OfflinePosVault.loadQueuedOfflineExpenses(appContext)
+            _snackbarMessage.value = "Offline expense removed"
+            return
+        }
         runMutation("Expense deleted") { adminRepo.deleteExpense(expenseId) }
     }
 
@@ -1049,6 +1421,423 @@ class RestaurantViewModel(
         runMutation(if (enabled) "Auto-print daily summary enabled" else "Auto-print daily summary disabled") {
             adminRepo.toggleAutoPrintSetting(enabled)
         }
+    }
+
+    fun updateAppControlConfig(
+        storeOpen: Boolean,
+        storeNoticeBanner: String,
+        codDeliveryEnabled: Boolean,
+        tableQrOrderingEnabled: Boolean,
+        takeawayEnabled: Boolean,
+        reservationsEnabled: Boolean,
+        deliveryFeePkr: Long,
+        freeDeliveryThresholdPkr: Long,
+        minOrderPkr: Long,
+        serviceChargePercent: Long,
+        incomingOrderAlarmEnabled: Boolean,
+        incomingOrderAlarmSeconds: Long,
+        autoPrintDailyReport: Boolean,
+        publicDownloadUrl: String,
+        latestAppVersionCode: Long = 3L,
+        minSupportedVersionCode: Long = 1L,
+        latestAppVersionName: String = "3.0",
+        updateReleaseNotes: String = "",
+        forceUpdateRequired: Boolean = false
+    ) {
+        runMutation("App Control settings saved & synced to all devices!") {
+            adminRepo.updateAppControlConfig(
+                storeOpen = storeOpen,
+                storeNoticeBanner = storeNoticeBanner,
+                codDeliveryEnabled = codDeliveryEnabled,
+                tableQrOrderingEnabled = tableQrOrderingEnabled,
+                takeawayEnabled = takeawayEnabled,
+                reservationsEnabled = reservationsEnabled,
+                deliveryFeePkr = deliveryFeePkr,
+                freeDeliveryThresholdPkr = freeDeliveryThresholdPkr,
+                minOrderPkr = minOrderPkr,
+                serviceChargePercent = serviceChargePercent,
+                incomingOrderAlarmEnabled = incomingOrderAlarmEnabled,
+                incomingOrderAlarmSeconds = incomingOrderAlarmSeconds,
+                autoPrintDailyReport = autoPrintDailyReport,
+                publicDownloadUrl = publicDownloadUrl,
+                latestAppVersionCode = latestAppVersionCode,
+                minSupportedVersionCode = minSupportedVersionCode,
+                latestAppVersionName = latestAppVersionName,
+                updateReleaseNotes = updateReleaseNotes,
+                forceUpdateRequired = forceUpdateRequired
+            )
+        }
+    }
+
+    fun updateOperatingAndDeliveryHours(
+        restaurantOpenMinutes: Long,
+        restaurantCloseMinutes: Long,
+        deliveryStartMinutes: Long,
+        deliveryEndMinutes: Long,
+        deliveryTimeEnforced: Boolean,
+        staffAutoLockEnabled: Boolean,
+        staffAutoLockGraceMinutes: Long,
+        staffRequireOwnerTimePermission: Boolean
+    ) {
+        val isOwnerRole = effectiveRole.value == UserRoleTier.OWNER
+        runMutation(
+            if (isOwnerRole) "Restaurant hours, delivery window & staff lock rules saved live!"
+            else "Restaurant & delivery hours saved live!"
+        ) {
+            adminRepo.updateOperatingAndDeliveryHours(
+                restaurantOpenMinutes = restaurantOpenMinutes,
+                restaurantCloseMinutes = restaurantCloseMinutes,
+                deliveryStartMinutes = deliveryStartMinutes,
+                deliveryEndMinutes = deliveryEndMinutes,
+                deliveryTimeEnforced = deliveryTimeEnforced,
+                includeOwnerStaffLockFields = isOwnerRole,
+                staffAutoLockEnabled = staffAutoLockEnabled,
+                staffAutoLockGraceMinutes = staffAutoLockGraceMinutes,
+                staffRequireOwnerTimePermission = staffRequireOwnerTimePermission
+            )
+        }
+    }
+
+    fun setCustomerBlocked(customer: UserProfile, blocked: Boolean, reason: String) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            _snackbarMessage.value = "Only the Restaurant Owner can block or unblock customers."
+            return
+        }
+        val uid = customer.userId.ifBlank { customer.id }
+        runMutation(
+            if (blocked) "Blocked customer ${customer.displayName.ifBlank { customer.email }}"
+            else "Unblocked customer ${customer.displayName.ifBlank { customer.email }}"
+        ) {
+            adminRepo.setCustomerBlocked(uid, blocked, reason)
+        }
+    }
+
+    fun setStaffBlocked(staff: StaffMember, blocked: Boolean, reason: String) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            _snackbarMessage.value = "Only the Restaurant Owner can block or unblock staff."
+            return
+        }
+        runMutation(
+            if (blocked) "Blocked ${staff.fullName} (${staff.staffId}) from Staff App"
+            else "Unblocked ${staff.fullName} (${staff.staffId})"
+        ) {
+            adminRepo.setStaffBlocked(staff, blocked, reason)
+        }
+    }
+
+    fun grantStaffTimedAccess(
+        staff: StaffMember,
+        startMillis: Long,
+        untilMillis: Long,
+        allowedStartMinutes: Long,
+        allowedEndMinutes: Long,
+        note: String
+    ) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            _snackbarMessage.value = "Only the Restaurant Owner can grant timed staff app permission."
+            return
+        }
+        runMutation("Granted timed app access to ${staff.fullName}!") {
+            adminRepo.grantStaffTimedAccess(
+                staff = staff,
+                startMillis = startMillis,
+                untilMillis = untilMillis,
+                allowedStartMinutes = allowedStartMinutes,
+                allowedEndMinutes = allowedEndMinutes,
+                note = note
+            )
+        }
+    }
+
+    fun revokeStaffTimedAccess(staff: StaffMember) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            _snackbarMessage.value = "Only the Restaurant Owner can revoke staff timed permission."
+            return
+        }
+        runMutation("Revoked timed app permission for ${staff.fullName}") {
+            adminRepo.revokeStaffTimedAccess(staff)
+        }
+    }
+
+    fun updateTaxAndChargesConfig(
+        taxLabel: String,
+        dineInTaxEnabled: Boolean,
+        dineInTaxPercent: Long,
+        dineInServiceChargeEnabled: Boolean,
+        serviceChargePercent: Long,
+        deliveryFeeEnabled: Boolean,
+        deliveryFeePkr: Long,
+        freeDeliveryThresholdPkr: Long,
+        deliveryTaxEnabled: Boolean,
+        deliveryTaxPercent: Long,
+        takeawayTaxEnabled: Boolean,
+        takeawayTaxPercent: Long
+    ) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            _snackbarMessage.value = "Only the Restaurant Owner can change Tax, Service & Delivery Charges."
+            return
+        }
+        runMutation("Tax, Service & Delivery Charges saved & synced live to all devices!") {
+            adminRepo.updateTaxAndChargesConfig(
+                taxLabel = taxLabel,
+                dineInTaxEnabled = dineInTaxEnabled,
+                dineInTaxPercent = dineInTaxPercent,
+                dineInServiceChargeEnabled = dineInServiceChargeEnabled,
+                serviceChargePercent = serviceChargePercent,
+                deliveryFeeEnabled = deliveryFeeEnabled,
+                deliveryFeePkr = deliveryFeePkr,
+                freeDeliveryThresholdPkr = freeDeliveryThresholdPkr,
+                deliveryTaxEnabled = deliveryTaxEnabled,
+                deliveryTaxPercent = deliveryTaxPercent,
+                takeawayTaxEnabled = takeawayTaxEnabled,
+                takeawayTaxPercent = takeawayTaxPercent
+            )
+        }
+    }
+
+    fun updateLoyaltyAndDiscountSettings(
+        loyaltyEnabled: Boolean,
+        earnPer100Pkr: Long,
+        pointValuePkr: Long,
+        minOrderForLoyaltyPkr: Long,
+        maxLoyaltyRedeemPercent: Long,
+        staffLoyaltyPerOrder: Long,
+        globalDiscountEnabled: Boolean,
+        globalDiscountPercent: Long,
+        globalDiscountLabel: String,
+        promoCode: String,
+        promoDiscountPercent: Long,
+        promoMinOrderPkr: Long
+    ) {
+        runMutation("Loyalty & Discount settings updated across all devices!") {
+            adminRepo.updateLoyaltyAndDiscountSettings(
+                loyaltyEnabled = loyaltyEnabled,
+                earnPer100Pkr = earnPer100Pkr,
+                pointValuePkr = pointValuePkr,
+                minOrderForLoyaltyPkr = minOrderForLoyaltyPkr,
+                maxLoyaltyRedeemPercent = maxLoyaltyRedeemPercent,
+                staffLoyaltyPerOrder = staffLoyaltyPerOrder,
+                globalDiscountEnabled = globalDiscountEnabled,
+                globalDiscountPercent = globalDiscountPercent,
+                globalDiscountLabel = globalDiscountLabel,
+                promoCode = promoCode,
+                promoDiscountPercent = promoDiscountPercent,
+                promoMinOrderPkr = promoMinOrderPkr
+            )
+        }
+    }
+
+    fun standardizeFourVarietiesForAllDishes() {
+        val currentDishes = menuItems.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.standardizeFourVarietiesForAllDishes(currentDishes)
+                    .onSuccess { count ->
+                        _snackbarMessage.value = if (count == 0) {
+                            "All ${currentDishes.size} dishes already have 4 varieties!"
+                        } else {
+                            "Filled 4 varieties on $count dish(es) across all categories!"
+                        }
+                    }
+                    .onFailure { err ->
+                        _snackbarMessage.value = err.message ?: "Failed to update varieties."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun batchRenumberHallTables(zone: SeatingZone, prefix: String, startNumber: Int) {
+        val inHall = diningTables.value.filter { it.zone == zone.name }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.batchRenumberHallTables(inHall, zone, prefix, startNumber)
+                    .onSuccess { count ->
+                        _snackbarMessage.value = "Renumbered $count table(s) in ${zone.displayLabel} — live on all devices!"
+                    }
+                    .onFailure { err ->
+                        _snackbarMessage.value = err.message ?: "Unable to renumber tables."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    // --- 1-MONTH STAFF DUTY & ATTENDANCE ACTIONS ---
+
+    fun setDutyMonth(monthKey: String) {
+        if (monthKey.length == 7) _selectedDutyMonthKey.value = monthKey
+    }
+
+    fun shiftDutyMonth(deltaMonths: Int) {
+        _selectedDutyMonthKey.value = shiftMonthKey(_selectedDutyMonthKey.value, deltaMonths)
+    }
+
+    fun saveStaffDutyLog(
+        staff: StaffMember,
+        dateKey: String,
+        shiftType: StaffShiftType,
+        status: DutyAttendanceStatus,
+        clockInTime: String,
+        clockOutTime: String,
+        notes: String
+    ) {
+        val role = effectiveRole.value
+        val onlineNow = isOnline.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.saveStaffDutyLog(
+                    staffDocId = staff.id,
+                    staffId = staff.staffId,
+                    staffName = staff.fullName,
+                    linkedUid = staff.linkedUid,
+                    roleTier = staff.roleTier,
+                    dateKey = dateKey,
+                    shiftType = shiftType,
+                    status = status,
+                    clockInTime = clockInTime,
+                    clockOutTime = clockOutTime,
+                    notes = notes,
+                    markedByRole = role,
+                    isOnline = onlineNow
+                ).onSuccess { synced ->
+                    _snackbarMessage.value = if (synced) {
+                        "${staff.fullName} marked ${status.displayLabel} ($dateKey)"
+                    } else {
+                        "${staff.fullName} marked ${status.displayLabel} (Saved Offline)"
+                    }
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Unable to save duty log."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun quickMarkStaffDuty(
+        staff: StaffMember,
+        dateKey: String,
+        action: String,
+        shiftType: StaffShiftType,
+        existingLog: StaffDutyLog?
+    ) {
+        val nowTime = currentTimeHHmm()
+        val (status, inTime, outTime) = when (action) {
+            "IN" -> Triple(DutyAttendanceStatus.PRESENT, existingLog?.clockInTime?.ifBlank { nowTime } ?: nowTime, existingLog?.clockOutTime.orEmpty())
+            "OUT" -> Triple(
+                DutyAttendanceStatus.fromRaw(existingLog?.status.orEmpty()).let {
+                    if (it == DutyAttendanceStatus.ABSENT || it == DutyAttendanceStatus.DAY_OFF) DutyAttendanceStatus.PRESENT else it
+                },
+                existingLog?.clockInTime?.ifBlank { nowTime } ?: nowTime,
+                nowTime
+            )
+            "ABSENT" -> Triple(DutyAttendanceStatus.ABSENT, "", "")
+            "DAY_OFF" -> Triple(DutyAttendanceStatus.DAY_OFF, "", "")
+            else -> Triple(DutyAttendanceStatus.PRESENT, nowTime, "")
+        }
+        saveStaffDutyLog(
+            staff = staff,
+            dateKey = dateKey,
+            shiftType = shiftType,
+            status = status,
+            clockInTime = inTime,
+            clockOutTime = outTime,
+            notes = existingLog?.notes.orEmpty()
+        )
+    }
+
+    fun clockInOwnDuty(shiftType: StaffShiftType) {
+        val own = ownStaffRecord.value
+        val grant = roleGrant.value
+        val staffDocId = own?.id?.ifBlank { grant?.staffDocId.orEmpty() }.orEmpty().ifBlank { "uid_$currentUserId" }
+        val staffId = own?.staffId?.ifBlank { grant?.staffId.orEmpty() }.orEmpty().ifBlank { "STAFF" }
+        val staffName = own?.fullName?.ifBlank { userDisplayName } ?: userDisplayName
+        val today = todayDateKey()
+        val existing = monthlyDutyLogs.value.firstOrNull { it.staffDocId == staffDocId && it.dateKey == today }
+        if (existing?.status == DutyAttendanceStatus.ABSENT.name || existing?.status == DutyAttendanceStatus.DAY_OFF.name) {
+            _snackbarMessage.value = "Manager marked today as ${DutyAttendanceStatus.fromRaw(existing.status).displayLabel}. Ask Management to update."
+            return
+        }
+        val nowTime = currentTimeHHmm()
+        val role = effectiveRole.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.saveStaffDutyLog(
+                    staffDocId = staffDocId,
+                    staffId = staffId,
+                    staffName = staffName,
+                    linkedUid = currentUserId,
+                    roleTier = role.name,
+                    dateKey = today,
+                    shiftType = shiftType,
+                    status = DutyAttendanceStatus.PRESENT,
+                    clockInTime = existing?.clockInTime?.ifBlank { nowTime } ?: nowTime,
+                    clockOutTime = existing?.clockOutTime.orEmpty(),
+                    notes = existing?.notes.orEmpty(),
+                    markedByRole = role,
+                    isOnline = isOnline.value
+                ).onSuccess {
+                    _snackbarMessage.value = "Clocked IN for ${shiftType.displayLabel} shift at $nowTime!"
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Unable to clock in."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun clockOutOwnDuty() {
+        val own = ownStaffRecord.value
+        val grant = roleGrant.value
+        val staffDocId = own?.id?.ifBlank { grant?.staffDocId.orEmpty() }.orEmpty().ifBlank { "uid_$currentUserId" }
+        val staffId = own?.staffId?.ifBlank { grant?.staffId.orEmpty() }.orEmpty().ifBlank { "STAFF" }
+        val staffName = own?.fullName?.ifBlank { userDisplayName } ?: userDisplayName
+        val today = todayDateKey()
+        val existing = monthlyDutyLogs.value.firstOrNull { it.staffDocId == staffDocId && it.dateKey == today }
+        if (existing == null || existing.clockInTime.isBlank()) {
+            _snackbarMessage.value = "Clock IN first before clocking OUT."
+            return
+        }
+        val nowTime = currentTimeHHmm()
+        val role = effectiveRole.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                adminRepo.saveStaffDutyLog(
+                    staffDocId = staffDocId,
+                    staffId = staffId,
+                    staffName = staffName,
+                    linkedUid = currentUserId,
+                    roleTier = role.name,
+                    dateKey = today,
+                    shiftType = StaffShiftType.fromRaw(existing.shiftType),
+                    status = DutyAttendanceStatus.fromRaw(existing.status),
+                    clockInTime = existing.clockInTime,
+                    clockOutTime = nowTime,
+                    notes = existing.notes,
+                    markedByRole = role,
+                    isOnline = isOnline.value
+                ).onSuccess {
+                    _snackbarMessage.value = "Clocked OUT at $nowTime. Shift logged!"
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Unable to clock out."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteStaffDutyLog(logId: String) {
+        runMutation("Duty entry cleared") { adminRepo.deleteStaffDutyLog(logId) }
     }
 
     fun saveDiningTable(
@@ -1060,7 +1849,7 @@ class RestaurantViewModel(
     ) {
         val nextOrder = if (existingId == null) (diningTables.value.maxOfOrNull { it.displayOrder } ?: 0L) + 1L
         else diningTables.value.firstOrNull { it.id == existingId }?.displayOrder ?: 1L
-        runMutation(if (existingId == null) "Added table: ${label.trim()}" else "Updated table: ${label.trim()}") {
+        runMutation(if (existingId == null) "Added table: ${label.trim()} (Synced to all devices)" else "Updated table: ${label.trim()} (Synced to all devices)") {
             adminRepo.saveDiningTable(existingId, label, zone, capacity, available, nextOrder)
         }
     }

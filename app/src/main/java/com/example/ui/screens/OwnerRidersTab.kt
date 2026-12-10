@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,8 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Navigation
@@ -32,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,21 +59,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
+import com.example.data.SalaryCycle
 import com.example.data.StaffMember
 import com.example.data.UserRoleTier
 import com.example.data.formatCoordinates
+import com.example.data.formatPakistaniCnic
 import com.example.data.formatPkr
 import com.example.data.formatTimestampShort
+import com.example.data.isValidPakistaniCnic
 import com.example.services.LocationHelper
 import com.example.services.OrderPrintService
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SmokedCard
+import com.example.ui.components.StaffIdCardViewerDialog
+import com.example.ui.components.StaffPhotoAvatar
+import com.example.ui.components.StaffPhotoUploadTile
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
 import com.example.ui.theme.CrimsonEmber
-import com.example.ui.theme.MonoPriceStyle
 import com.example.ui.theme.SmokedAmber
 import com.example.ui.theme.TandoorCopper
 import com.example.viewmodel.RestaurantViewModel
@@ -84,6 +92,7 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
 
     var showCreateRider by remember { mutableStateOf(false) }
     var editingRider by remember { mutableStateOf<StaffMember?>(null) }
+    var viewingCnicRider by remember { mutableStateOf<StaffMember?>(null) }
     var assigningOrder by remember { mutableStateOf<OrderRecord?>(null) }
 
     val activeCodOrders = remember(allOrders) {
@@ -145,11 +154,10 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeliveryDining,
-                                    contentDescription = "Rider ${rider.fullName}",
-                                    tint = SmokedAmber,
-                                    modifier = Modifier.size(28.dp)
+                                StaffPhotoAvatar(
+                                    fullName = rider.fullName,
+                                    photoBase64 = rider.profilePhotoBase64,
+                                    size = 44.dp
                                 )
                                 Column {
                                     Text("${rider.fullName} · ${rider.staffId}", style = MaterialTheme.typography.titleSmall)
@@ -161,6 +169,11 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                                         text = vehicleLine.ifBlank { "${rider.shiftSummary} (${rider.scheduleDays})" },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = if (rider.cnicNumber.isNotBlank()) "CNIC: ${rider.cnicNumber}" else "CNIC: Not uploaded yet",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (rider.cnicNumber.isNotBlank()) CorianderGreen else CrimsonEmber
                                     )
                                 }
                             }
@@ -175,12 +188,25 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val cycle = SalaryCycle.fromRaw(rider.salaryCycle)
                             Text(
-                                text = "Deliveries: ${rider.ordersHandledCount} · Salary: ${formatPkr(rider.monthlySalaryPkr)}",
+                                text = "Deliveries: ${rider.ordersHandledCount} · ${cycle.displayLabel}: ${
+                                    if (cycle == SalaryCycle.DAILY) "${formatPkr(rider.effectiveDailyRatePkr())}/day"
+                                    else "${formatPkr(rider.effectiveMonthlyEstimatePkr())}/mo"
+                                }",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SmokedAmber
+                                color = SmokedAmber,
+                                modifier = Modifier.weight(1f)
                             )
                             Row {
+                                IconButton(
+                                    onClick = { viewingCnicRider = rider },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("view_rider_cnic_${rider.id}")
+                                ) {
+                                    Icon(Icons.Filled.Badge, contentDescription = "View CNIC & Photos", tint = CorianderGreen)
+                                }
                                 if (rider.phone.isNotBlank()) {
                                     IconButton(
                                         onClick = {
@@ -258,24 +284,37 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                 showCreateRider = false
                 editingRider = null
             },
-            onSave = { riderId, name, pass, phone, vehicle, salary, shift, days, active ->
+            onSave = { draft ->
                 viewModel.saveStaffMember(
                     existing = editingRider,
-                    staffId = riderId,
-                    fullName = name,
-                    newPasscode = pass,
+                    staffId = draft.riderId,
+                    fullName = draft.fullName,
+                    newPasscode = draft.passcode,
                     roleTier = UserRoleTier.RIDER,
-                    monthlySalaryPkr = salary,
-                    shiftSummary = shift,
-                    scheduleDays = days,
+                    monthlySalaryPkr = draft.monthlySalaryPkr,
+                    shiftSummary = draft.shiftSummary,
+                    scheduleDays = draft.scheduleDays,
                     loyaltyPoints = editingRider?.loyaltyPoints ?: 0L,
-                    active = active,
-                    phone = phone,
-                    vehicleInfo = vehicle
+                    active = draft.active,
+                    phone = draft.phone,
+                    vehicleInfo = draft.vehicleInfo,
+                    dailyWagePkr = draft.dailyWagePkr,
+                    salaryCycle = draft.salaryCycle,
+                    cnicNumber = draft.cnicNumber,
+                    profilePhotoBase64 = draft.profilePhotoBase64,
+                    cnicFrontPhotoBase64 = draft.cnicFrontPhotoBase64,
+                    cnicBackPhotoBase64 = draft.cnicBackPhotoBase64
                 )
                 showCreateRider = false
                 editingRider = null
             }
+        )
+    }
+
+    viewingCnicRider?.let { rider ->
+        StaffIdCardViewerDialog(
+            staff = rider,
+            onDismiss = { viewingCnicRider = null }
         )
     }
 
@@ -481,18 +520,47 @@ private fun AdminCodDispatchCard(
     }
 }
 
+private data class RiderEditorDraft(
+    val riderId: String,
+    val fullName: String,
+    val passcode: String,
+    val phone: String,
+    val vehicleInfo: String,
+    val monthlySalaryPkr: Long,
+    val dailyWagePkr: Long,
+    val salaryCycle: SalaryCycle,
+    val cnicNumber: String,
+    val profilePhotoBase64: String,
+    val cnicFrontPhotoBase64: String,
+    val cnicBackPhotoBase64: String,
+    val shiftSummary: String,
+    val scheduleDays: String,
+    val active: Boolean
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RiderEditorDialog(
     existing: StaffMember?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, Long, String, String, Boolean) -> Unit
+    onSave: (RiderEditorDraft) -> Unit
 ) {
     var riderId by remember { mutableStateOf(existing?.staffId ?: "RD-101") }
     var fullName by remember { mutableStateOf(existing?.fullName.orEmpty()) }
     var passcode by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf(existing?.phone.orEmpty()) }
     var vehicleInfo by remember { mutableStateOf(existing?.vehicleInfo ?: "Honda CD-70") }
+    var salaryCycle by remember { mutableStateOf(SalaryCycle.fromRaw(existing?.salaryCycle ?: SalaryCycle.MONTHLY.name)) }
     var salaryText by remember { mutableStateOf((existing?.monthlySalaryPkr ?: 28000L).toString()) }
+    var dailyWageText by remember {
+        mutableStateOf(
+            (existing?.dailyWagePkr?.takeIf { it > 0L } ?: existing?.effectiveDailyRatePkr() ?: 1000L).toString()
+        )
+    }
+    var cnicText by remember { mutableStateOf(existing?.cnicNumber.orEmpty()) }
+    var profilePhoto by remember { mutableStateOf(existing?.profilePhotoBase64.orEmpty()) }
+    var cnicFrontPhoto by remember { mutableStateOf(existing?.cnicFrontPhotoBase64.orEmpty()) }
+    var cnicBackPhoto by remember { mutableStateOf(existing?.cnicBackPhotoBase64.orEmpty()) }
     var shiftSummary by remember { mutableStateOf(existing?.shiftSummary ?: "Evening 5 PM - 1 AM") }
     var scheduleDays by remember { mutableStateOf(existing?.scheduleDays ?: "Mon - Sun") }
     var active by remember { mutableStateOf(existing?.active ?: true) }
@@ -529,6 +597,41 @@ private fun RiderEditorDialog(
                     modifier = Modifier.testTag("rider_passcode_input")
                 )
                 OutlinedTextField(
+                    value = cnicText,
+                    onValueChange = {
+                        cnicText = formatPakistaniCnic(it)
+                        errorText = null
+                    },
+                    label = { Text("CNIC ID Number (13 digits) *") },
+                    placeholder = { Text("31203-1234567-1") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("rider_cnic_input")
+                )
+                StaffPhotoUploadTile(
+                    title = "Rider Profile Photo",
+                    required = existing == null,
+                    photoBase64 = profilePhoto,
+                    onPhotoChanged = { profilePhoto = it; errorText = null },
+                    onError = { errorText = it },
+                    testTagPrefix = "rider_profile_photo"
+                )
+                StaffPhotoUploadTile(
+                    title = "CNIC Front Photo",
+                    required = existing == null,
+                    photoBase64 = cnicFrontPhoto,
+                    onPhotoChanged = { cnicFrontPhoto = it; errorText = null },
+                    onError = { errorText = it },
+                    testTagPrefix = "rider_cnic_front"
+                )
+                StaffPhotoUploadTile(
+                    title = "CNIC Back Photo",
+                    required = false,
+                    photoBase64 = cnicBackPhoto,
+                    onPhotoChanged = { cnicBackPhoto = it; errorText = null },
+                    onError = { errorText = it },
+                    testTagPrefix = "rider_cnic_back"
+                )
+                OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
                     label = { Text("Rider Mobile Number (e.g. 0300-1234567)") },
@@ -540,10 +643,26 @@ private fun RiderEditorDialog(
                     label = { Text("Bike / Vehicle (e.g. CD-70 BWL-4521)") },
                     singleLine = true
                 )
+                Text("Pay Cycle (Monthly / Daily)", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SalaryCycle.entries.forEach { cycle ->
+                        FilterChip(
+                            selected = salaryCycle == cycle,
+                            onClick = { salaryCycle = cycle },
+                            label = { Text(cycle.displayLabel) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = salaryText,
                     onValueChange = { salaryText = it.filter { c -> c.isDigit() } },
                     label = { Text("Monthly Salary (PKR)") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = dailyWageText,
+                    onValueChange = { dailyWageText = it.filter { c -> c.isDigit() } },
+                    label = { Text("Daily Wage (PKR / Day)") },
                     singleLine = true
                 )
                 OutlinedTextField(
@@ -571,14 +690,38 @@ private fun RiderEditorDialog(
             Button(
                 onClick = {
                     val sal = salaryText.toLongOrNull() ?: 0L
+                    val daily = dailyWageText.toLongOrNull() ?: 0L
                     val cleanId = riderId.trim().uppercase()
+                    val formattedCnic = formatPakistaniCnic(cnicText)
                     val changedId = existing != null && !cleanId.equals(existing.staffId, ignoreCase = true)
                     when {
                         cleanId.length < 2 -> errorText = "Enter a valid Rider ID (e.g., RD-101)."
                         fullName.trim().length < 2 -> errorText = "Enter the rider's full name."
                         existing == null && passcode.trim().length < 4 -> errorText = "Passcode must be at least 4 characters."
                         changedId && passcode.trim().length < 4 -> errorText = "Enter a new passcode (min 4 chars) when changing Rider ID."
-                        else -> onSave(riderId, fullName, passcode, phone, vehicleInfo, sal, shiftSummary, scheduleDays, active)
+                        existing == null && !isValidPakistaniCnic(formattedCnic) -> errorText = "Valid 13-digit CNIC ID number is required (XXXXX-XXXXXXX-X)."
+                        formattedCnic.isNotBlank() && !isValidPakistaniCnic(formattedCnic) -> errorText = "CNIC must be 13 digits (XXXXX-XXXXXXX-X)."
+                        existing == null && profilePhoto.isBlank() -> errorText = "Rider profile photo is required."
+                        existing == null && cnicFrontPhoto.isBlank() -> errorText = "CNIC front photo is required."
+                        else -> onSave(
+                            RiderEditorDraft(
+                                riderId = riderId,
+                                fullName = fullName,
+                                passcode = passcode,
+                                phone = phone,
+                                vehicleInfo = vehicleInfo,
+                                monthlySalaryPkr = sal,
+                                dailyWagePkr = daily,
+                                salaryCycle = salaryCycle,
+                                cnicNumber = formattedCnic,
+                                profilePhotoBase64 = profilePhoto,
+                                cnicFrontPhotoBase64 = cnicFrontPhoto,
+                                cnicBackPhotoBase64 = cnicBackPhoto,
+                                shiftSummary = shiftSummary,
+                                scheduleDays = scheduleDays,
+                                active = active
+                            )
+                        )
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),

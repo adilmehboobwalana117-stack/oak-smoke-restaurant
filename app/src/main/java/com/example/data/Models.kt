@@ -147,6 +147,75 @@ enum class FeedbackCategory(val displayLabel: String) {
     }
 }
 
+enum class ExpensePaymentStatus(val displayLabel: String) {
+    PAID("Paid"),
+    CREDIT("Credit / Unpaid"),
+    PARTIAL("Partial Paid");
+
+    companion object {
+        fun fromRaw(raw: String?): ExpensePaymentStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PAID
+    }
+}
+
+enum class StaffShiftType(val displayLabel: String, val hoursLabel: String) {
+    MORNING("Morning", "8:00 AM – 4:00 PM"),
+    EVENING("Evening", "4:00 PM – 12:00 AM"),
+    NIGHT("Night", "12:00 AM – 8:00 AM"),
+    FULL_DAY("Full Day", "12:00 PM – 12:00 AM"),
+    SPLIT("Split Shift", "12 PM–4 PM & 7 PM–11 PM");
+
+    companion object {
+        fun fromRaw(raw: String?): StaffShiftType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: EVENING
+    }
+}
+
+enum class DutyAttendanceStatus(val displayLabel: String, val shortCode: String) {
+    PRESENT("Present", "P"),
+    LATE("Late", "L"),
+    HALF_DAY("Half Day", "HD"),
+    ABSENT("Absent", "A"),
+    DAY_OFF("Day Off", "OFF");
+
+    companion object {
+        fun fromRaw(raw: String?): DutyAttendanceStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PRESENT
+    }
+}
+
+enum class SalaryCycle(val displayLabel: String) {
+    MONTHLY("Monthly Salary"),
+    DAILY("Daily Wage");
+
+    companion object {
+        fun fromRaw(raw: String?): SalaryCycle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MONTHLY
+    }
+}
+
+enum class SalaryPaymentMethod(val displayLabel: String) {
+    CASH("Cash Counter"),
+    BANK_TRANSFER("Bank Transfer"),
+    EASYPAISA_JAZZCASH("EasyPaisa / JazzCash");
+
+    companion object {
+        fun fromRaw(raw: String?): SalaryPaymentMethod =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CASH
+    }
+}
+
+enum class SalaryPayoutStatus(val displayLabel: String) {
+    PAID("Paid"),
+    ADVANCE("Advance"),
+    PARTIAL("Partial");
+
+    companion object {
+        fun fromRaw(raw: String?): SalaryPayoutStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PAID
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class RestaurantConfig(
@@ -156,9 +225,53 @@ data class RestaurantConfig(
     val ownerUid: String = "",
     val ownerInitialized: Boolean = false,
     val autoPrintDailyReport: Boolean = false,
+    val loyaltyEnabled: Boolean = true,
     val loyaltyEarnPer100Pkr: Long = 1L,
     val loyaltyPointValuePkr: Long = 5L,
+    val minOrderForLoyaltyPkr: Long = 500L,
+    val maxLoyaltyRedeemPercent: Long = 50L,
+    val staffLoyaltyPerOrder: Long = 2L,
+    val globalDiscountEnabled: Boolean = false,
+    val globalDiscountPercent: Long = 0L,
+    val globalDiscountLabel: String = "Special Offer",
+    val promoCode: String = "",
+    val promoDiscountPercent: Long = 0L,
+    val promoMinOrderPkr: Long = 0L,
+    val storeOpen: Boolean = true,
+    val storeNoticeBanner: String = "",
+    val codDeliveryEnabled: Boolean = true,
+    val tableQrOrderingEnabled: Boolean = true,
+    val takeawayEnabled: Boolean = true,
+    val reservationsEnabled: Boolean = true,
+    val deliveryFeeEnabled: Boolean = true,
+    val deliveryFeePkr: Long = 0L,
+    val freeDeliveryThresholdPkr: Long = 2500L,
+    val minOrderPkr: Long = 0L,
+    val taxLabel: String = "GST",
+    val dineInTaxEnabled: Boolean = false,
+    val dineInTaxPercent: Long = 0L,
+    val dineInServiceChargeEnabled: Boolean = true,
+    val serviceChargePercent: Long = 0L,
+    val deliveryTaxEnabled: Boolean = false,
+    val deliveryTaxPercent: Long = 0L,
+    val takeawayTaxEnabled: Boolean = false,
+    val takeawayTaxPercent: Long = 0L,
+    val incomingOrderAlarmEnabled: Boolean = true,
+    val incomingOrderAlarmSeconds: Long = 180L,
     val publicDownloadUrl: String = "",
+    val latestAppVersionCode: Long = 3L,
+    val minSupportedVersionCode: Long = 1L,
+    val latestAppVersionName: String = "3.0",
+    val updateReleaseNotes: String = "",
+    val forceUpdateRequired: Boolean = false,
+    val restaurantOpenMinutes: Long = 720L,       // 12:00 PM
+    val restaurantCloseMinutes: Long = 1410L,     // 11:30 PM
+    val deliveryStartMinutes: Long = 720L,        // 12:00 PM
+    val deliveryEndMinutes: Long = 1380L,         // 11:00 PM
+    val deliveryTimeEnforced: Boolean = true,
+    val staffAutoLockEnabled: Boolean = true,
+    val staffAutoLockGraceMinutes: Long = 60L,    // Auto-lock 1 hour after close
+    val staffRequireOwnerTimePermission: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -171,6 +284,7 @@ data class MenuCategoryRecord(
     val code: String = "KARAHI",
     val displayLabel: String = "Karahi",
     val displayOrder: Long = 1L,
+    val photoBase64: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -245,6 +359,8 @@ data class UserProfile(
     val roleLabel: String = "CUSTOMER",
     val loyaltyPoints: Long = 0L,
     val notificationsEnabled: Boolean = true,
+    val blocked: Boolean = false,
+    val blockedReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -260,6 +376,7 @@ data class MenuItem(
     val pricePkr: Long = 0L,
     val varietiesDetail: String = "",
     val imageKey: String = "karahi",
+    val photoBase64: String = "",
     val dailySpecial: Boolean = false,
     val available: Boolean = true,
     val spiceLevel: String = "MEDIUM",
@@ -285,6 +402,14 @@ data class OrderRecord(
     val subtotalPkr: Long = 0L,
     val loyaltyPointsRedeemed: Long = 0L,
     val discountPkr: Long = 0L,
+    val discountLabel: String = "",
+    val promoCode: String = "",
+    val deliveryFeePkr: Long = 0L,
+    val serviceChargePercent: Long = 0L,
+    val serviceChargePkr: Long = 0L,
+    val taxLabel: String = "",
+    val taxPercent: Long = 0L,
+    val taxPkr: Long = 0L,
     val totalPkr: Long = 0L,
     val paymentMethod: String = "COD",
     val status: String = "PLACED",
@@ -347,17 +472,59 @@ data class StaffMember(
     val credHash: String = "",
     val linkedUid: String = "",
     val monthlySalaryPkr: Long = 0L,
+    val dailyWagePkr: Long = 0L,
+    val salaryCycle: String = "MONTHLY",
     val salaryStatus: String = "PENDING",
     val loyaltyPoints: Long = 0L,
     val shiftSummary: String = "",
     val scheduleDays: String = "",
     val ordersHandledCount: Long = 0L,
     val phone: String = "",
+    val cnicNumber: String = "",
+    val profilePhotoBase64: String = "",
+    val cnicFrontPhotoBase64: String = "",
+    val cnicBackPhotoBase64: String = "",
     val vehicleInfo: String = "",
     val active: Boolean = true,
+    val blocked: Boolean = false,
+    val blockedReason: String = "",
+    val accessGrantStartMillis: Long = 0L,
+    val accessGrantUntilMillis: Long = 0L,
+    val allowedStartMinutes: Long = -1L,
+    val allowedEndMinutes: Long = -1L,
+    val accessGrantedByNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun effectiveSalaryCycle(): SalaryCycle = SalaryCycle.fromRaw(salaryCycle)
+
+    fun effectiveDailyRatePkr(daysInCurrentMonth: Int = 30): Long = when {
+        dailyWagePkr > 0L -> dailyWagePkr
+        monthlySalaryPkr > 0L -> (monthlySalaryPkr / daysInCurrentMonth.coerceAtLeast(28)).coerceAtLeast(1L)
+        else -> 0L
+    }
+
+    fun effectiveMonthlyEstimatePkr(daysInCurrentMonth: Int = 30): Long = when {
+        monthlySalaryPkr > 0L -> monthlySalaryPkr
+        dailyWagePkr > 0L -> dailyWagePkr * daysInCurrentMonth.coerceAtLeast(28)
+        else -> 0L
+    }
+}
+
+fun formatPakistaniCnic(raw: String): String {
+    val digits = raw.filter { it.isDigit() }.take(13)
+    return buildString {
+        digits.forEachIndexed { idx, ch ->
+            if (idx == 5 || idx == 12) append('-')
+            append(ch)
+        }
+    }
+}
+
+fun isValidPakistaniCnic(raw: String): Boolean {
+    val digits = raw.filter { it.isDigit() }
+    return digits.length == 13
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -366,6 +533,10 @@ data class ExpenseEntry(
     val title: String = "",
     val category: String = "INGREDIENTS",
     val amountPkr: Long = 0L,
+    val vendorName: String = "",
+    val vendorPhone: String = "",
+    val invoiceNumber: String = "",
+    val paymentStatus: String = "PAID",
     val dateKey: String = "",
     val monthKey: String = "",
     val notes: String = "",
@@ -373,6 +544,170 @@ data class ExpenseEntry(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class StaffDutyLog(
+    @DocumentId val id: String = "",
+    val staffDocId: String = "",
+    val staffId: String = "",
+    val staffName: String = "",
+    val roleTier: String = "STAFF",
+    val linkedUid: String = "",
+    val dateKey: String = "",
+    val monthKey: String = "",
+    val shiftType: String = "EVENING",
+    val status: String = "PRESENT",
+    val clockInTime: String = "",
+    val clockOutTime: String = "",
+    val workedMinutes: Long = 0L,
+    val notes: String = "",
+    val markedByUid: String = "",
+    val markedByRole: String = "MANAGER",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun staffDutyLogDocId(staffDocId: String, dateKey: String): String {
+    val cleanStaff = staffDocId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
+    val cleanDate = dateKey.replace(Regex("[^0-9\\-]"), "").take(10)
+    return "${cleanStaff}_${cleanDate}"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StaffSalaryPayout(
+    @DocumentId val id: String = "",
+    val staffDocId: String = "",
+    val staffId: String = "",
+    val staffName: String = "",
+    val roleTier: String = "STAFF",
+    val linkedUid: String = "",
+    val payCycle: String = "MONTHLY",
+    val periodKey: String = "",
+    val dateKey: String = "",
+    val monthKey: String = "",
+    val baseAmountPkr: Long = 0L,
+    val presentDays: Long = 0L,
+    val halfDays: Long = 0L,
+    val absentDays: Long = 0L,
+    val dayOffDays: Long = 0L,
+    val bonusPkr: Long = 0L,
+    val advanceOrDeductionPkr: Long = 0L,
+    val netPaidPkr: Long = 0L,
+    val paymentMethod: String = "CASH",
+    val paymentStatus: String = "PAID",
+    val notes: String = "",
+    val paidByUid: String = "",
+    val paidByRole: String = "OWNER",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class MonthlyPayrollSummaryRow(
+    val staff: StaffMember,
+    val monthKey: String,
+    val daysInMonthCount: Int,
+    val presentDays: Int,
+    val halfDays: Int,
+    val absentDays: Int,
+    val dayOffDays: Int,
+    val workedMinutes: Long,
+    val perDayRatePkr: Long,
+    val earnedPkr: Long,
+    val alreadyPaidPkr: Long,
+    val remainingDuePkr: Long
+)
+
+data class DailyPayrollSummaryRow(
+    val staff: StaffMember,
+    val dateKey: String,
+    val dutyLog: StaffDutyLog?,
+    val dailyRatePkr: Long,
+    val suggestedPayPkr: Long,
+    val paidTodayPkr: Long,
+    val remainingTodayPkr: Long
+)
+
+fun computeMonthlyPayrollRow(
+    staff: StaffMember,
+    monthKey: String,
+    monthDutyLogs: List<StaffDutyLog>,
+    monthPayouts: List<StaffSalaryPayout>,
+    deductAbsencesForMonthly: Boolean = true
+): MonthlyPayrollSummaryRow {
+    val totalDays = daysInMonth(monthKey).coerceAtLeast(28)
+    val myLogs = monthDutyLogs.filter { it.staffDocId == staff.id }
+    val present = myLogs.count {
+        it.status == DutyAttendanceStatus.PRESENT.name || it.status == DutyAttendanceStatus.LATE.name
+    }
+    val half = myLogs.count { it.status == DutyAttendanceStatus.HALF_DAY.name }
+    val absent = myLogs.count { it.status == DutyAttendanceStatus.ABSENT.name }
+    val dayOff = myLogs.count { it.status == DutyAttendanceStatus.DAY_OFF.name }
+    val workedMins = myLogs.sumOf { it.workedMinutes }
+    val perDay = staff.effectiveDailyRatePkr(totalDays)
+
+    val earned = if (staff.effectiveSalaryCycle() == SalaryCycle.DAILY) {
+        (present * perDay) + ((half * perDay) / 2L)
+    } else {
+        val baseMonthly = staff.monthlySalaryPkr.coerceAtLeast(0L)
+        if (deductAbsencesForMonthly && baseMonthly > 0L) {
+            val deduction = (absent * perDay) + ((half * perDay) / 2L)
+            (baseMonthly - deduction).coerceAtLeast(0L)
+        } else {
+            baseMonthly
+        }
+    }
+
+    val myPayouts = monthPayouts.filter { it.staffDocId == staff.id && it.monthKey == monthKey }
+    val paid = myPayouts.sumOf { it.netPaidPkr }
+    val balance = (earned - paid).coerceAtLeast(0L)
+
+    return MonthlyPayrollSummaryRow(
+        staff = staff,
+        monthKey = monthKey,
+        daysInMonthCount = totalDays,
+        presentDays = present,
+        halfDays = half,
+        absentDays = absent,
+        dayOffDays = dayOff,
+        workedMinutes = workedMins,
+        perDayRatePkr = perDay,
+        earnedPkr = earned,
+        alreadyPaidPkr = paid,
+        remainingDuePkr = balance
+    )
+}
+
+fun computeDailyPayrollRow(
+    staff: StaffMember,
+    dateKey: String,
+    dayDutyLogs: List<StaffDutyLog>,
+    allPayouts: List<StaffSalaryPayout>
+): DailyPayrollSummaryRow {
+    val monthKey = dateKey.take(7)
+    val totalDays = if (monthKey.length == 7) daysInMonth(monthKey).coerceAtLeast(28) else 30
+    val log = dayDutyLogs.firstOrNull { it.staffDocId == staff.id && it.dateKey == dateKey }
+    val dailyRate = staff.effectiveDailyRatePkr(totalDays)
+    val suggested = when (log?.let { DutyAttendanceStatus.fromRaw(it.status) }) {
+        DutyAttendanceStatus.PRESENT, DutyAttendanceStatus.LATE -> dailyRate
+        DutyAttendanceStatus.HALF_DAY -> dailyRate / 2L
+        DutyAttendanceStatus.ABSENT, DutyAttendanceStatus.DAY_OFF -> 0L
+        null -> dailyRate // Default full day rate when manager pays directly
+    }
+    val paidToday = allPayouts
+        .filter { it.staffDocId == staff.id && it.payCycle == SalaryCycle.DAILY.name && (it.periodKey == dateKey || it.dateKey == dateKey) }
+        .sumOf { it.netPaidPkr }
+    return DailyPayrollSummaryRow(
+        staff = staff,
+        dateKey = dateKey,
+        dutyLog = log,
+        dailyRatePkr = dailyRate,
+        suggestedPayPkr = suggested,
+        paidTodayPkr = paidToday,
+        remainingTodayPkr = (suggested - paidToday).coerceAtLeast(0L)
+    )
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -435,17 +770,128 @@ fun MenuItem.parsedVarieties(): List<DishVariety> {
     return listOf(DishVariety("Standard", base))
 }
 
-fun defaultFourVarietiesForPrice(basePricePkr: Long): List<DishVariety> {
+fun defaultFourVarietiesForPrice(basePricePkr: Long): List<DishVariety> =
+    defaultFourVarietiesForCategory("DEFAULT", basePricePkr)
+
+fun defaultFourVarietiesForCategory(categoryCode: String, basePricePkr: Long): List<DishVariety> {
     val safeBase = basePricePkr.coerceIn(50L, 250000L)
-    val v2 = ((safeBase * 14L / 10L) / 10L * 10L).coerceIn(50L, 250000L)
-    val v3 = ((safeBase * 19L / 10L) / 10L * 10L).coerceIn(50L, 250000L)
-    val v4 = ((safeBase * 26L / 10L) / 10L * 10L).coerceIn(50L, 250000L)
-    return listOf(
-        DishVariety("Regular", safeBase),
-        DishVariety("Half", v2),
-        DishVariety("Full", v3),
-        DishVariety("Family", v4)
-    )
+    fun scaled(multPercent: Long): Long =
+        (((safeBase * multPercent) / 100L) / 10L * 10L).coerceIn(50L, 250000L)
+
+    val code = categoryCode.trim().uppercase(Locale.US)
+    return when {
+        code.contains("KARAHI") || code.contains("HANDI") || code.contains("CURRY") -> listOf(
+            DishVariety("Quarter (0.25kg)", safeBase),
+            DishVariety("Half (0.5kg)", scaled(155L)),
+            DishVariety("Full (1kg)", scaled(270L)),
+            DishVariety("Family Special (1.5kg)", scaled(385L))
+        )
+        code.contains("BBQ") || code.contains("TIKKA") || code.contains("KEBAB") -> listOf(
+            DishVariety("Single (1 Skewer)", safeBase),
+            DishVariety("Half (4 Pcs)", scaled(145L)),
+            DishVariety("Full (8 Pcs)", scaled(250L)),
+            DishVariety("Jumbo Party (12 Pcs)", scaled(350L))
+        )
+        code.contains("PLATTER") || code.contains("DEAL") || code.contains("COMBO") -> listOf(
+            DishVariety("Solo (2P)", safeBase),
+            DishVariety("Standard (4P)", scaled(175L)),
+            DishVariety("Large (6P)", scaled(255L)),
+            DishVariety("Royal Feast (8P)", scaled(330L))
+        )
+        code.contains("NAAN") || code.contains("SIDE") || code.contains("BREAD") -> listOf(
+            DishVariety("Single (1 Pc)", safeBase),
+            DishVariety("Pair (2 Pcs)", scaled(190L)),
+            DishVariety("Basket (4 Pcs)", scaled(360L)),
+            DishVariety("Family Pack (6 Pcs)", scaled(520L))
+        )
+        code.contains("BEVERAGE") || code.contains("DRINK") || code.contains("JUICE") || code.contains("SHAKE") -> listOf(
+            DishVariety("Regular Glass", safeBase),
+            DishVariety("Large Glass", scaled(145L)),
+            DishVariety("1.5L Bottle", scaled(210L)),
+            DishVariety("Family Pitcher", scaled(310L))
+        )
+        code.contains("PIZZA") -> listOf(
+            DishVariety("Small (7\")", safeBase),
+            DishVariety("Medium (10\")", scaled(155L)),
+            DishVariety("Large (13\")", scaled(220L)),
+            DishVariety("Party XL (16\")", scaled(295L))
+        )
+        code.contains("FAST") || code.contains("BURGER") || code.contains("ROLL") -> listOf(
+            DishVariety("Regular", safeBase),
+            DishVariety("Cheese Special", scaled(130L)),
+            DishVariety("Double Jumbo", scaled(175L)),
+            DishVariety("Combo Meal", scaled(225L))
+        )
+        code.contains("RICE") || code.contains("BIRYANI") || code.contains("PULAO") -> listOf(
+            DishVariety("Single Plate", safeBase),
+            DishVariety("Half Tray", scaled(170L)),
+            DishVariety("Full Tray", scaled(290L)),
+            DishVariety("Family Handi", scaled(420L))
+        )
+        else -> listOf(
+            DishVariety("Regular", safeBase),
+            DishVariety("Medium", scaled(140L)),
+            DishVariety("Large", scaled(190L)),
+            DishVariety("Family Pack", scaled(260L))
+        )
+    }
+}
+
+fun currentTimeHHmm(): String =
+    SimpleDateFormat("HH:mm", Locale.US).format(Date())
+
+fun computeWorkedMinutes(clockIn: String, clockOut: String): Long {
+    val inParts = clockIn.trim().split(":")
+    val outParts = clockOut.trim().split(":")
+    if (inParts.size != 2 || outParts.size != 2) return 0L
+    val inH = inParts[0].toIntOrNull() ?: return 0L
+    val inM = inParts[1].toIntOrNull() ?: return 0L
+    val outH = outParts[0].toIntOrNull() ?: return 0L
+    val outM = outParts[1].toIntOrNull() ?: return 0L
+    val startMin = inH * 60 + inM
+    var endMin = outH * 60 + outM
+    if (endMin < startMin) endMin += 24 * 60 // Overnight evening/night shift
+    return (endMin - startMin).toLong().coerceIn(0L, 1440L)
+}
+
+fun daysInMonth(monthKey: String): Int {
+    val parts = monthKey.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+    val month = parts.getOrNull(1)?.toIntOrNull() ?: 1
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.YEAR, year)
+    cal.set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+    cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+    return cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+}
+
+fun shiftMonthKey(monthKey: String, deltaMonths: Int): String {
+    val parts = monthKey.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+    val month = parts.getOrNull(1)?.toIntOrNull() ?: 1
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.YEAR, year)
+    cal.set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+    cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+    cal.add(java.util.Calendar.MONTH, deltaMonths)
+    return SimpleDateFormat("yyyy-MM", Locale.US).format(cal.time)
+}
+
+fun formatMonthTitle(monthKey: String): String {
+    val parts = monthKey.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+    val month = parts.getOrNull(1)?.toIntOrNull() ?: 1
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.YEAR, year)
+    cal.set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+    cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+    return SimpleDateFormat("MMMM yyyy", Locale.US).format(cal.time)
+}
+
+fun formatWorkedHoursShort(totalMinutes: Long): String {
+    val h = totalMinutes / 60L
+    val m = totalMinutes % 60L
+    return if (m == 0L) "${h}h" else "${h}h ${m}m"
 }
 
 fun cartItemKey(dishId: String, varietyLabel: String = ""): String =
@@ -539,6 +985,66 @@ fun OrderRecord.parsedLineItems(): List<OrderLineItem> {
     }
 }
 
+data class OrderBillingBreakdown(
+    val subtotalPkr: Long,
+    val discountPkr: Long,
+    val taxableBasePkr: Long,
+    val taxLabel: String,
+    val taxPercent: Long,
+    val taxPkr: Long,
+    val serviceChargePercent: Long,
+    val serviceChargePkr: Long,
+    val deliveryFeePkr: Long,
+    val totalPkr: Long
+)
+
+fun computeOrderBilling(
+    subtotalPkr: Long,
+    discountPkr: Long,
+    orderType: OrderType,
+    config: RestaurantConfig?
+): OrderBillingBreakdown {
+    val cfg = config ?: RestaurantConfig()
+    val safeSub = subtotalPkr.coerceAtLeast(0L)
+    val safeDisc = discountPkr.coerceIn(0L, safeSub)
+    val base = (safeSub - safeDisc).coerceAtLeast(0L)
+    val cleanTaxLabel = cfg.taxLabel.trim().ifBlank { "GST" }.take(32)
+
+    val taxPct: Long = when (orderType) {
+        OrderType.DINE_IN -> if (cfg.dineInTaxEnabled) cfg.dineInTaxPercent.coerceIn(0L, 50L) else 0L
+        OrderType.COD_DELIVERY -> if (cfg.deliveryTaxEnabled) cfg.deliveryTaxPercent.coerceIn(0L, 50L) else 0L
+        OrderType.TAKEAWAY -> if (cfg.takeawayTaxEnabled) cfg.takeawayTaxPercent.coerceIn(0L, 50L) else 0L
+    }
+    val servicePct: Long = when (orderType) {
+        OrderType.DINE_IN -> if (cfg.dineInServiceChargeEnabled) cfg.serviceChargePercent.coerceIn(0L, 30L) else 0L
+        else -> 0L
+    }
+    val deliveryFee: Long = when (orderType) {
+        OrderType.COD_DELIVERY -> {
+            if (!cfg.deliveryFeeEnabled || cfg.deliveryFeePkr <= 0L) 0L
+            else if (cfg.freeDeliveryThresholdPkr > 0L && safeSub >= cfg.freeDeliveryThresholdPkr) 0L
+            else cfg.deliveryFeePkr.coerceIn(0L, 50000L)
+        }
+        else -> 0L
+    }
+    val taxPkr = (base * taxPct) / 100L
+    val servicePkr = (base * servicePct) / 100L
+    val total = (base + taxPkr + servicePkr + deliveryFee).coerceAtLeast(0L)
+
+    return OrderBillingBreakdown(
+        subtotalPkr = safeSub,
+        discountPkr = safeDisc,
+        taxableBasePkr = base,
+        taxLabel = if (taxPkr > 0L || taxPct > 0L) cleanTaxLabel else "",
+        taxPercent = taxPct,
+        taxPkr = taxPkr,
+        serviceChargePercent = servicePct,
+        serviceChargePkr = servicePkr,
+        deliveryFeePkr = deliveryFee,
+        totalPkr = total
+    )
+}
+
 fun formatPkr(amount: Long): String {
     val formatter = NumberFormat.getNumberInstance(Locale.US)
     return "Rs. ${formatter.format(amount)}"
@@ -563,6 +1069,255 @@ fun computeStaffCredHash(staffId: String, passcode: String): String {
 
 fun formatCoordinates(lat: Double, lng: Double): String =
     String.format(Locale.US, "%.5f, %.5f", lat, lng)
+
+fun currentMinuteOfDay(nowMillis: Long = System.currentTimeMillis()): Int {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = nowMillis
+    return cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+}
+
+fun formatMinutesTo12Hour(minutes: Long): String {
+    val safe = ((minutes % 1440L) + 1440L) % 1440L
+    val hour24 = (safe / 60L).toInt()
+    val min = (safe % 60L).toInt()
+    val amPm = if (hour24 < 12) "AM" else "PM"
+    val hour12 = when {
+        hour24 == 0 -> 12
+        hour24 > 12 -> hour24 - 12
+        else -> hour24
+    }
+    return String.format(Locale.US, "%d:%02d %s", hour12, min, amPm)
+}
+
+fun formatMillisTimeShort(millis: Long): String {
+    if (millis <= 0L) return ""
+    return SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(millis))
+}
+
+fun isMinuteInWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
+    val n = ((nowMin % 1440) + 1440) % 1440
+    val s = ((startMin % 1440) + 1440) % 1440
+    val e = ((endMin % 1440) + 1440) % 1440
+    return if (s == e) true
+    else if (e > s) n in s..e
+    else n >= s || n <= e
+}
+
+data class RestaurantOpenStatus(
+    val openNow: Boolean,
+    val hoursLabel: String,
+    val autoLockTimeLabel: String
+)
+
+fun evaluateRestaurantOpenStatus(
+    config: RestaurantConfig?,
+    nowMin: Int = currentMinuteOfDay()
+): RestaurantOpenStatus {
+    val cfg = config ?: RestaurantConfig()
+    val openM = cfg.restaurantOpenMinutes.coerceIn(0L, 1439L).toInt()
+    val closeM = cfg.restaurantCloseMinutes.coerceIn(0L, 1439L).toInt()
+    val grace = cfg.staffAutoLockGraceMinutes.coerceIn(0L, 360L).toInt()
+    val lockM = (closeM + grace) % 1440
+    val withinHours = isMinuteInWindow(nowMin, openM, closeM)
+    return RestaurantOpenStatus(
+        openNow = cfg.storeOpen && withinHours,
+        hoursLabel = "${formatMinutesTo12Hour(openM.toLong())} – ${formatMinutesTo12Hour(closeM.toLong())}",
+        autoLockTimeLabel = formatMinutesTo12Hour(lockM.toLong())
+    )
+}
+
+data class DeliveryWindowStatus(
+    val allowed: Boolean,
+    val windowLabel: String,
+    val reason: String
+)
+
+fun evaluateDeliveryAvailability(
+    config: RestaurantConfig?,
+    nowMin: Int = currentMinuteOfDay()
+): DeliveryWindowStatus {
+    val cfg = config ?: RestaurantConfig()
+    val startM = cfg.deliveryStartMinutes.coerceIn(0L, 1439L).toInt()
+    val endM = cfg.deliveryEndMinutes.coerceIn(0L, 1439L).toInt()
+    val label = "${formatMinutesTo12Hour(startM.toLong())} – ${formatMinutesTo12Hour(endM.toLong())}"
+    if (!cfg.storeOpen) {
+        return DeliveryWindowStatus(
+            allowed = false,
+            windowLabel = label,
+            reason = "Restaurant is currently closed for orders."
+        )
+    }
+    if (!cfg.codDeliveryEnabled) {
+        return DeliveryWindowStatus(
+            allowed = false,
+            windowLabel = label,
+            reason = "Online COD delivery is currently paused by the restaurant."
+        )
+    }
+    if (!cfg.deliveryTimeEnforced) {
+        return DeliveryWindowStatus(
+            allowed = true,
+            windowLabel = label,
+            reason = "Delivery open"
+        )
+    }
+    val inWindow = isMinuteInWindow(nowMin, startM, endM)
+    return if (inWindow) {
+        DeliveryWindowStatus(
+            allowed = true,
+            windowLabel = label,
+            reason = "Delivery available ($label)"
+        )
+    } else {
+        DeliveryWindowStatus(
+            allowed = false,
+            windowLabel = label,
+            reason = "Delivery orders are accepted only between $label."
+        )
+    }
+}
+
+enum class StaffAccessLockReason {
+    ALLOWED,
+    USER_BLOCKED,
+    STAFF_BLOCKED,
+    AUTO_LOCKED_AFTER_CLOSE,
+    OWNER_PERMISSION_REQUIRED
+}
+
+data class StaffAccessDecision(
+    val allowed: Boolean,
+    val reason: StaffAccessLockReason,
+    val headline: String,
+    val detail: String,
+    val activeGrantLabel: String = ""
+)
+
+fun evaluateStaffAppAccess(
+    role: UserRoleTier,
+    config: RestaurantConfig?,
+    userProfile: UserProfile?,
+    staffMember: StaffMember?,
+    nowMillis: Long = System.currentTimeMillis(),
+    nowMin: Int = currentMinuteOfDay(nowMillis)
+): StaffAccessDecision {
+    // Owner can never be locked out
+    if (role == UserRoleTier.OWNER) {
+        return StaffAccessDecision(
+            allowed = true,
+            reason = StaffAccessLockReason.ALLOWED,
+            headline = "Owner Access",
+            detail = "Full unrestricted access."
+        )
+    }
+
+    if (userProfile?.blocked == true) {
+        val why = userProfile.blockedReason.ifBlank { "Your account has been suspended by the restaurant Owner." }
+        return StaffAccessDecision(
+            allowed = false,
+            reason = StaffAccessLockReason.USER_BLOCKED,
+            headline = "Account Blocked by Owner",
+            detail = why
+        )
+    }
+
+    if (role == UserRoleTier.CUSTOMER) {
+        return StaffAccessDecision(
+            allowed = true,
+            reason = StaffAccessLockReason.ALLOWED,
+            headline = "Customer Access",
+            detail = ""
+        )
+    }
+
+    // Staff / Rider / Manager checks
+    if (staffMember != null && (staffMember.blocked || !staffMember.active)) {
+        val why = staffMember.blockedReason.ifBlank {
+            "Your staff access has been blocked or deactivated by the Owner."
+        }
+        return StaffAccessDecision(
+            allowed = false,
+            reason = StaffAccessLockReason.STAFF_BLOCKED,
+            headline = "Staff Access Blocked",
+            detail = why
+        )
+    }
+
+    val cfg = config ?: RestaurantConfig()
+
+    val hasActiveEpochGrant = staffMember != null &&
+        staffMember.accessGrantUntilMillis > nowMillis &&
+        (staffMember.accessGrantStartMillis <= 0L || nowMillis >= staffMember.accessGrantStartMillis)
+
+    val hasDailyWindowGrant = staffMember != null &&
+        staffMember.allowedStartMinutes in 0L..1439L &&
+        staffMember.allowedEndMinutes in 0L..1439L
+
+    val inDailyGrantWindow = hasDailyWindowGrant && isMinuteInWindow(
+        nowMin = nowMin,
+        startMin = staffMember!!.allowedStartMinutes.toInt(),
+        endMin = staffMember.allowedEndMinutes.toInt()
+    )
+
+    val activeGrantSummary = when {
+        hasActiveEpochGrant -> "Owner permission active until ${formatMillisTimeShort(staffMember!!.accessGrantUntilMillis)}"
+        inDailyGrantWindow -> "Daily Owner schedule ${formatMinutesTo12Hour(staffMember!!.allowedStartMinutes)} – ${formatMinutesTo12Hour(staffMember.allowedEndMinutes)}"
+        else -> ""
+    }
+
+    // Mode 1: Owner requires explicit time-based permission for staff to use app
+    if (cfg.staffRequireOwnerTimePermission) {
+        return if (hasActiveEpochGrant || inDailyGrantWindow) {
+            StaffAccessDecision(
+                allowed = true,
+                reason = StaffAccessLockReason.ALLOWED,
+                headline = "Owner Timed Access Active",
+                detail = activeGrantSummary,
+                activeGrantLabel = activeGrantSummary
+            )
+        } else {
+            val extra = if (hasDailyWindowGrant) {
+                " Your scheduled Owner window is ${formatMinutesTo12Hour(staffMember!!.allowedStartMinutes)} – ${formatMinutesTo12Hour(staffMember.allowedEndMinutes)}."
+            } else ""
+            StaffAccessDecision(
+                allowed = false,
+                reason = StaffAccessLockReason.OWNER_PERMISSION_REQUIRED,
+                headline = "Owner Time Permission Required",
+                detail = "The Owner must grant time-based permission before staff can use the app.$extra"
+            )
+        }
+    }
+
+    // Mode 2: Auto-lock N minutes (default 60m = 1 hour) after restaurant closing time, unless Owner granted timed access
+    if (cfg.staffAutoLockEnabled && !hasActiveEpochGrant && !inDailyGrantWindow) {
+        val openM = cfg.restaurantOpenMinutes.coerceIn(0L, 1439L).toInt()
+        val closeM = cfg.restaurantCloseMinutes.coerceIn(0L, 1439L).toInt()
+        val grace = cfg.staffAutoLockGraceMinutes.coerceIn(0L, 360L).toInt()
+        val openDuration = ((closeM - openM) + 1440) % 1440
+        val effectiveOpenDuration = if (openDuration == 0) 1440 else openDuration
+        val allowedSpan = (effectiveOpenDuration + grace).coerceAtMost(1440)
+        val elapsedSinceOpen = ((nowMin - openM) + 1440) % 1440
+        if (allowedSpan < 1440 && elapsedSinceOpen > allowedSpan) {
+            val lockTimeLabel = formatMinutesTo12Hour(((closeM + grace) % 1440).toLong())
+            val openTimeLabel = formatMinutesTo12Hour(openM.toLong())
+            val graceText = if (grace == 60) "1 hour" else "$grace min"
+            return StaffAccessDecision(
+                allowed = false,
+                reason = StaffAccessLockReason.AUTO_LOCKED_AFTER_CLOSE,
+                headline = "Staff App Locked After Closing",
+                detail = "Staff workspace auto-locks $graceText after restaurant close ($lockTimeLabel). Unlocks at $openTimeLabel, or ask the Owner to grant timed access."
+            )
+        }
+    }
+
+    return StaffAccessDecision(
+        allowed = true,
+        reason = StaffAccessLockReason.ALLOWED,
+        headline = "Staff Access Active",
+        detail = activeGrantSummary,
+        activeGrantLabel = activeGrantSummary
+    )
+}
 
 object OakAndSmokeSeeds {
     val starterMenu: List<MenuItem> = listOf(

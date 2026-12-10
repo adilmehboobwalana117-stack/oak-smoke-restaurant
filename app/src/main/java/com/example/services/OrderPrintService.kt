@@ -461,10 +461,10 @@ object OrderPrintService {
                     y += 8f
                 }
 
-                // Totals & Loyalty Summary
-                ensureSpace(145f)
+                // Totals, Discounts, Tax & Charges Summary
+                ensureSpace(210f)
                 y += 8f
-                val labelX = margin + 240f
+                val labelX = margin + 210f
                 val valX = margin + 410f
 
                 canvas.drawText("Total Items:", labelX, y, bodyPaint)
@@ -475,10 +475,39 @@ object OrderPrintService {
                 canvas.drawText(formatPkr(order.subtotalPkr), valX, y, monoPaint)
                 y += 17f
 
-                canvas.drawText("Loyalty Discount (${order.loyaltyPointsRedeemed} pts):", labelX, y, bodyPaint)
-                canvas.drawText("-${formatPkr(order.discountPkr)}", valX, y, monoPaint)
-                y += 14f
+                if (order.discountPkr > 0L || order.loyaltyPointsRedeemed > 0L) {
+                    val discTitle = when {
+                        order.discountLabel.isNotBlank() -> order.discountLabel.take(28)
+                        order.loyaltyPointsRedeemed > 0L -> "Loyalty (${order.loyaltyPointsRedeemed} pts)"
+                        else -> "Discount"
+                    }
+                    canvas.drawText("$discTitle:", labelX, y, bodyPaint)
+                    canvas.drawText("-${formatPkr(order.discountPkr)}", valX, y, monoPaint)
+                    y += 17f
+                }
 
+                if (order.taxPkr > 0L) {
+                    val taxName = order.taxLabel.ifBlank { "Tax" }.take(20)
+                    val pctSuffix = if (order.taxPercent > 0L) " (${order.taxPercent}%)" else ""
+                    canvas.drawText("$taxName$pctSuffix:", labelX, y, bodyPaint)
+                    canvas.drawText("+${formatPkr(order.taxPkr)}", valX, y, monoPaint)
+                    y += 17f
+                }
+
+                if (order.serviceChargePkr > 0L) {
+                    val svcSuffix = if (order.serviceChargePercent > 0L) " (${order.serviceChargePercent}%)" else ""
+                    canvas.drawText("Service Charges$svcSuffix:", labelX, y, bodyPaint)
+                    canvas.drawText("+${formatPkr(order.serviceChargePkr)}", valX, y, monoPaint)
+                    y += 17f
+                }
+
+                if (order.deliveryFeePkr > 0L) {
+                    canvas.drawText("Delivery Charges:", labelX, y, bodyPaint)
+                    canvas.drawText("+${formatPkr(order.deliveryFeePkr)}", valX, y, monoPaint)
+                    y += 17f
+                }
+
+                y += 4f
                 canvas.drawRoundRect(labelX - 10f, y, pageWidth - margin, y + 34f, 6f, 6f, totalFillPaint)
                 canvas.drawText("GRAND TOTAL:", labelX, y + 22f, sectionPaint)
                 canvas.drawText(formatPkr(order.totalPkr), valX - 10f, y + 22f, totalPaint)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
@@ -142,6 +145,7 @@ fun TopBarQrPwaActionButton(
         onClick = onClick,
         modifier = modifier
             .size(48.dp)
+            .pulsingButtonGlow(enabled = true)
             .testTag("topbar_qr_pwa_btn")
     ) {
         Icon(
@@ -254,14 +258,14 @@ fun TopInstalledPwaQrStrip(
                     )
                 }
 
-                Button(
+                AnimatedPrimaryButton(
                     onClick = onDownloadPwa,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SmokedAmber,
                         contentColor = CharcoalDeep
                     ),
+                    pulse = true,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("top_pwa_download_btn")
@@ -311,20 +315,31 @@ fun PwaDownloadAndQrModal(
     onFeedback: (String) -> Unit,
     configPublicDownloadUrl: String = "",
     canEditDownloadUrl: Boolean = false,
-    onSaveCustomDownloadUrl: ((String) -> Unit)? = null
+    onSaveCustomDownloadUrl: ((String) -> Unit)? = null,
+    initialTarget: AppDownloadTarget = AppDownloadTarget.PUBLIC_DOWNLOAD
 ) {
     val context = LocalContext.current
-    var selectedTarget by remember { mutableStateOf(AppDownloadTarget.PUBLIC_DOWNLOAD) }
+    var selectedTarget by remember(initialTarget) { mutableStateOf(initialTarget) }
     var pwaActivated by remember { mutableStateOf(AppPwaQrService.hasPinnedOrDownloadedPwa(context)) }
     var showCustomUrlEditor by remember { mutableStateOf(false) }
+    var urlVersionTick by remember { mutableStateOf(0) }
     var customUrlInput by remember(configPublicDownloadUrl) {
         mutableStateOf(
             configPublicDownloadUrl.ifBlank { AppPwaQrService.getCachedPublicDownloadUrl(context) }
         )
     }
+    var customIosUrlInput by remember {
+        mutableStateOf(AppPwaQrService.getCachedIosDownloadUrl(context))
+    }
 
-    val activeUrl = remember(selectedTarget, configPublicDownloadUrl, customUrlInput) {
+    val activeUrl = remember(selectedTarget, configPublicDownloadUrl, urlVersionTick) {
         AppPwaQrService.resolveTargetUrl(context, selectedTarget, configPublicDownloadUrl)
+    }
+    val androidDirectUrl = remember(configPublicDownloadUrl, urlVersionTick) {
+        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.ANDROID_PLAY, configPublicDownloadUrl)
+    }
+    val iosDirectUrl = remember(configPublicDownloadUrl, urlVersionTick) {
+        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.IOS_APP, configPublicDownloadUrl)
     }
 
     ModalBottomSheet(
@@ -351,21 +366,23 @@ fun PwaDownloadAndQrModal(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Oak & Smoke Restaurant Hasilpur",
+                        text = "Oak & Smoke · Android & iPhone (iOS)",
                         style = MaterialTheme.typography.bodySmall,
                         color = SmokedAmber
                     )
                 }
                 StatusPill(
-                    label = if (pwaActivated) "SCAN READY" else "PUBLIC QR",
+                    label = if (pwaActivated) "1-CLICK READY" else "ANDROID & iOS",
                     color = CorianderGreen
                 )
             }
 
-            // Target selector: Public App (Default), PC & Web App, or Play Tester Opt-In
+            // Target selector: Universal Android & iOS (Default), Android Direct, iOS Direct, PC & Web
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AppDownloadTarget.entries.forEach { target ->
                     FilterChip(
@@ -382,9 +399,7 @@ fun PwaDownloadAndQrModal(
                             selectedContainerColor = SmokedAmber,
                             selectedLabelColor = CharcoalDeep
                         ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("qr_target_${target.name.lowercase()}")
+                        modifier = Modifier.testTag("qr_target_${target.name.lowercase()}")
                     )
                 }
             }
@@ -405,7 +420,13 @@ fun PwaDownloadAndQrModal(
                         modifier = Modifier.testTag("modal_large_qr_code")
                     )
                     Text(
-                        text = "Point any phone camera to scan & download",
+                        text = when (selectedTarget) {
+                            AppDownloadTarget.PUBLIC_DOWNLOAD -> "Scan with Android or iPhone camera for 1-click download"
+                            AppDownloadTarget.ANDROID_PLAY -> "Scan with Android camera for 1-click Google Play download"
+                            AppDownloadTarget.IOS_APP -> "Scan with iPhone / iPad camera for 1-click iOS install"
+                            AppDownloadTarget.WEB_PWA -> "Scan or open on PC / Mac for instant Web App install"
+                            AppDownloadTarget.STAFF_PORTAL -> "Staff & Riders: Scan to open Staff App directly on Android, iOS or PC"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = SmokedAmber,
                         textAlign = TextAlign.Center
@@ -435,23 +456,23 @@ fun PwaDownloadAndQrModal(
                 }
             }
 
-            // Primary Open / Download Button
-            Button(
+            // Primary 1-Click Open / Download Button with animated spring & gentle glow
+            AnimatedPrimaryButton(
                 onClick = {
                     AppPwaQrService.openPwaDownload(context, activeUrl)
                         .onSuccess {
                             pwaActivated = true
-                            onFeedback("Opening ${selectedTarget.label} link in browser.")
+                            onFeedback("Opening 1-click ${selectedTarget.label} link.")
                         }
                         .onFailure {
                             onFeedback("Unable to open browser for ${selectedTarget.label}.")
                         }
                 },
-                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SmokedAmber,
                     contentColor = CharcoalDeep
                 ),
+                pulse = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -459,21 +480,94 @@ fun PwaDownloadAndQrModal(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Download,
-                    contentDescription = "Open Download Link",
+                    contentDescription = "1-Click Download Link",
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = when (selectedTarget) {
-                        AppDownloadTarget.PUBLIC_DOWNLOAD -> "Open Public App Download Link"
+                        AppDownloadTarget.PUBLIC_DOWNLOAD -> "1-Click Download (Android & iOS)"
+                        AppDownloadTarget.ANDROID_PLAY -> "1-Click Download for Android"
+                        AppDownloadTarget.IOS_APP -> "1-Click Install for iPhone / iOS"
                         AppDownloadTarget.WEB_PWA -> stringResource(R.string.pwa_qr_open_browser)
-                        AppDownloadTarget.PLAY_TESTER -> "Open Play Tester Opt-In Link"
+                        AppDownloadTarget.STAFF_PORTAL -> "Open Staff & Rider App Link"
                     },
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            // Secondary actions: Pin Shortcut + Share Link
+            // Direct 1-Click Platform Shortcuts: Android & iOS side-by-side
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        AppPwaQrService.openPwaDownload(context, androidDirectUrl)
+                            .onSuccess {
+                                pwaActivated = true
+                                onFeedback("Opening 1-click Android download link.")
+                            }
+                            .onFailure { onFeedback("Unable to open Android download link.") }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CorianderGreen,
+                        contentColor = CharcoalDeep
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("modal_one_click_android_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PhoneAndroid,
+                        contentDescription = "1-Click Android Download",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Android App",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        AppPwaQrService.openPwaDownload(context, iosDirectUrl)
+                            .onSuccess {
+                                pwaActivated = true
+                                onFeedback("Opening 1-click iPhone / iOS install link.")
+                            }
+                            .onFailure { onFeedback("Unable to open iOS install link.") }
+                    },
+                    border = BorderStroke(1.2.dp, SmokedAmber),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("modal_one_click_ios_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PhoneIphone,
+                        contentDescription = "1-Click iOS Download",
+                        tint = SmokedAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "iPhone / iOS",
+                        color = SmokedAmber,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Secondary actions: Pin Shortcut + Share Android & iOS Links
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -493,7 +587,7 @@ fun PwaDownloadAndQrModal(
                                 onFeedback("Could not pin Home Screen shortcut on this device.")
                             }
                     },
-                    border = BorderStroke(1.dp, SmokedAmber),
+                    border = BorderStroke(1.dp, EmberBorder),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -509,7 +603,7 @@ fun PwaDownloadAndQrModal(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.pwa_qr_pin_shortcut),
-                        color = SmokedAmber,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -517,8 +611,12 @@ fun PwaDownloadAndQrModal(
 
                 OutlinedButton(
                     onClick = {
-                        AppPwaQrService.shareAppLink(context, activeUrl)
-                            .onFailure { onFeedback("Unable to open Share sheet.") }
+                        AppPwaQrService.shareAppLink(
+                            context = context,
+                            url = activeUrl,
+                            androidUrl = androidDirectUrl,
+                            iosUrl = iosDirectUrl
+                        ).onFailure { onFeedback("Unable to open Share sheet.") }
                     },
                     border = BorderStroke(1.dp, CorianderGreen),
                     shape = RoundedCornerShape(12.dp),
@@ -529,7 +627,7 @@ fun PwaDownloadAndQrModal(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Share,
-                        contentDescription = "Share Download Link",
+                        contentDescription = "Share Android and iOS Links",
                         tint = CorianderGreen,
                         modifier = Modifier.size(18.dp)
                     )
@@ -551,7 +649,7 @@ fun PwaDownloadAndQrModal(
                 OutlinedButton(
                     onClick = {
                         AppPwaQrService.copyLinkToClipboard(context, activeUrl)
-                            .onSuccess { onFeedback("Public download link copied to clipboard.") }
+                            .onSuccess { onFeedback("1-click ${selectedTarget.label} link copied to clipboard.") }
                             .onFailure { onFeedback("Could not copy link.") }
                     },
                     border = BorderStroke(1.dp, EmberBorder),
@@ -578,7 +676,7 @@ fun PwaDownloadAndQrModal(
                 OutlinedButton(
                     onClick = {
                         AppPwaQrService.printTableQrPoster(context, activeUrl, selectedTarget.label)
-                            .onSuccess { onFeedback("Print preview opened for Table QR Poster.") }
+                            .onSuccess { onFeedback("Print preview opened for Android & iOS QR Poster.") }
                             .onFailure { err -> onFeedback(err.message ?: "Print failed.") }
                     },
                     border = BorderStroke(1.dp, EmberBorder),
@@ -603,7 +701,7 @@ fun PwaDownloadAndQrModal(
                 }
             }
 
-            // Owner / Manager Live Public Download URL Override
+            // Owner / Manager Live Public & iOS Download URL Override
             if (canEditDownloadUrl && onSaveCustomDownloadUrl != null) {
                 SmokedCard(borderColor = EmberBorder) {
                     Column(
@@ -619,12 +717,12 @@ fun PwaDownloadAndQrModal(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Custom Public QR Link (Admin)",
+                                    text = "Custom Android & iOS QR Links (Admin)",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = SmokedAmber
                                 )
                                 Text(
-                                    text = "Point the public QR to your Google Play URL, GitHub Pages PWA, or hosted APK link.",
+                                    text = "Customize the universal 1-click link or set your Apple App Store / iOS install URL.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -637,7 +735,7 @@ fun PwaDownloadAndQrModal(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Edit custom public QR download URL",
+                                    contentDescription = "Edit custom Android and iOS QR download URLs",
                                     tint = SmokedAmber
                                 )
                             }
@@ -648,12 +746,22 @@ fun PwaDownloadAndQrModal(
                                 OutlinedTextField(
                                     value = customUrlInput,
                                     onValueChange = { customUrlInput = it },
-                                    label = { Text("Public HTTPS Download URL") },
-                                    placeholder = { Text("https://play.google.com/store/apps/details?id=...") },
+                                    label = { Text("Universal / Android HTTPS Link") },
+                                    placeholder = { Text("https://.../download.html or Google Play URL") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("custom_qr_url_input")
+                                )
+                                OutlinedTextField(
+                                    value = customIosUrlInput,
+                                    onValueChange = { customIosUrlInput = it },
+                                    label = { Text("iPhone / iOS App Store HTTPS Link (Optional)") },
+                                    placeholder = { Text("https://apps.apple.com/app/...") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("custom_ios_qr_url_input")
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -662,10 +770,14 @@ fun PwaDownloadAndQrModal(
                                     OutlinedButton(
                                         onClick = {
                                             customUrlInput = ""
+                                            customIosUrlInput = ""
                                             AppPwaQrService.cachePublicDownloadUrl(context, "")
+                                            AppPwaQrService.cacheIosDownloadUrl(context, "")
                                             onSaveCustomDownloadUrl("")
+                                            urlVersionTick++
                                             selectedTarget = AppDownloadTarget.PUBLIC_DOWNLOAD
                                             showCustomUrlEditor = false
+                                            onFeedback("Reset to default 1-click Android & iOS QR links.")
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -675,14 +787,20 @@ fun PwaDownloadAndQrModal(
                                     }
                                     Button(
                                         onClick = {
-                                            val cleaned = customUrlInput.trim()
-                                            if (cleaned.isNotEmpty() && !AppPwaQrService.isValidHttpsUrl(cleaned)) {
-                                                onFeedback("Please enter a valid https:// download link.")
+                                            val cleanedPublic = customUrlInput.trim()
+                                            val cleanedIos = customIosUrlInput.trim()
+                                            if (cleanedPublic.isNotEmpty() && !AppPwaQrService.isValidHttpsUrl(cleanedPublic)) {
+                                                onFeedback("Please enter a valid https:// Android/Universal link.")
+                                            } else if (cleanedIos.isNotEmpty() && !AppPwaQrService.isValidHttpsUrl(cleanedIos)) {
+                                                onFeedback("Please enter a valid https:// iOS download link.")
                                             } else {
-                                                AppPwaQrService.cachePublicDownloadUrl(context, cleaned)
-                                                onSaveCustomDownloadUrl(cleaned)
+                                                AppPwaQrService.cachePublicDownloadUrl(context, cleanedPublic)
+                                                AppPwaQrService.cacheIosDownloadUrl(context, cleanedIos)
+                                                onSaveCustomDownloadUrl(cleanedPublic)
+                                                urlVersionTick++
                                                 selectedTarget = AppDownloadTarget.PUBLIC_DOWNLOAD
                                                 showCustomUrlEditor = false
+                                                onFeedback("Updated 1-click Android & iOS QR links.")
                                             }
                                         },
                                         colors = ButtonDefaults.buttonColors(
@@ -706,7 +824,7 @@ fun PwaDownloadAndQrModal(
             HorizontalDivider(color = EmberBorder)
 
             Text(
-                text = "Print or display this QR code on Oak & Smoke tables & counter receipts so anyone can scan and download the app immediately on Android or PC.",
+                text = "Print or display this QR code on Oak & Smoke tables & counter receipts so guests can scan and install the app in 1 click on Android, iPhone (iOS), or PC.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

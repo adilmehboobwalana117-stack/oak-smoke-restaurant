@@ -376,6 +376,15 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
         redeemPoints: Long,
         currentLoyaltyPoints: Long,
         pointValuePkr: Long,
+        extraDiscountPkr: Long = 0L,
+        discountLabel: String = "",
+        promoCode: String = "",
+        deliveryFeePkr: Long = 0L,
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         notes: String
     ): Result<String> {
         var path = "orders"
@@ -390,8 +399,15 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
 
             val subtotal = cartLines.sumOf { it.unitPricePkr * it.quantity }
             val safeRedeem = redeemPoints.coerceIn(0L, currentLoyaltyPoints)
-            val discount = (safeRedeem * pointValuePkr).coerceAtMost(subtotal)
-            val total = (subtotal - discount).coerceAtLeast(0L)
+            val loyaltyDisc = (safeRedeem * pointValuePkr).coerceAtMost(subtotal)
+            val totalDiscount = (loyaltyDisc + extraDiscountPkr.coerceAtLeast(0L)).coerceAtMost(subtotal)
+            val safeDelivery = deliveryFeePkr.coerceIn(0L, 50000L)
+            val safeServicePct = serviceChargePercent.coerceIn(0L, 30L)
+            val safeService = serviceChargePkr.coerceIn(0L, 200000L)
+            val safeTaxPct = taxPercent.coerceIn(0L, 50L)
+            val safeTax = taxPkr.coerceIn(0L, 500000L)
+            val cleanTaxLabel = if (safeTax > 0L || safeTaxPct > 0L) taxLabel.trim().ifBlank { "GST" }.take(40) else ""
+            val total = (subtotal - totalDiscount + safeTax + safeDelivery + safeService).coerceAtLeast(0L)
             val itemCount = cartLines.sumOf { it.quantity }.toLong().coerceIn(1L, 100L)
             val summary = cartLines.joinToString(", ") { "${it.quantity}x ${it.displayNameWithVariety()}" }.take(1000)
             val orderNum = "OS-${Random.nextInt(1000, 9999)}"
@@ -421,7 +437,15 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
                     "itemCount" to itemCount,
                     "subtotalPkr" to subtotal,
                     "loyaltyPointsRedeemed" to safeRedeem,
-                    "discountPkr" to discount,
+                    "discountPkr" to totalDiscount,
+                    "discountLabel" to discountLabel.trim().take(60),
+                    "promoCode" to promoCode.trim().uppercase(Locale.US).take(32),
+                    "deliveryFeePkr" to safeDelivery,
+                    "serviceChargePercent" to safeServicePct,
+                    "serviceChargePkr" to safeService,
+                    "taxLabel" to cleanTaxLabel,
+                    "taxPercent" to safeTaxPct,
+                    "taxPkr" to safeTax,
                     "totalPkr" to total,
                     "paymentMethod" to "COD",
                     "status" to OrderStatus.PLACED.name,
@@ -477,6 +501,14 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
         redeemPoints: Long,
         currentLoyaltyPoints: Long,
         pointValuePkr: Long,
+        extraDiscountPkr: Long = 0L,
+        discountLabel: String = "",
+        promoCode: String = "",
+        serviceChargePercent: Long = 0L,
+        serviceChargePkr: Long = 0L,
+        taxLabel: String = "",
+        taxPercent: Long = 0L,
+        taxPkr: Long = 0L,
         notes: String
     ): Result<String> {
         var path = "orders"
@@ -488,8 +520,14 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
 
             val subtotal = cartLines.sumOf { it.unitPricePkr * it.quantity }
             val safeRedeem = redeemPoints.coerceIn(0L, currentLoyaltyPoints)
-            val discount = (safeRedeem * pointValuePkr).coerceAtMost(subtotal)
-            val total = (subtotal - discount).coerceAtLeast(0L)
+            val loyaltyDisc = (safeRedeem * pointValuePkr).coerceAtMost(subtotal)
+            val totalDiscount = (loyaltyDisc + extraDiscountPkr.coerceAtLeast(0L)).coerceAtMost(subtotal)
+            val safeServicePct = serviceChargePercent.coerceIn(0L, 30L)
+            val safeService = serviceChargePkr.coerceIn(0L, 200000L)
+            val safeTaxPct = taxPercent.coerceIn(0L, 50L)
+            val safeTax = taxPkr.coerceIn(0L, 500000L)
+            val cleanTaxLabel = if (safeTax > 0L || safeTaxPct > 0L) taxLabel.trim().ifBlank { "GST" }.take(40) else ""
+            val total = (subtotal - totalDiscount + safeTax + safeService).coerceAtLeast(0L)
             val itemCount = cartLines.sumOf { it.quantity }.toLong().coerceIn(1L, 100L)
             val summary = cartLines.joinToString(", ") { "${it.quantity}x ${it.displayNameWithVariety()}" }.take(1000)
             val orderNum = "OS-${Random.nextInt(1000, 9999)}"
@@ -519,7 +557,15 @@ class RestaurantRepository(private val db: FirebaseFirestore) {
                     "itemCount" to itemCount,
                     "subtotalPkr" to subtotal,
                     "loyaltyPointsRedeemed" to safeRedeem,
-                    "discountPkr" to discount,
+                    "discountPkr" to totalDiscount,
+                    "discountLabel" to discountLabel.trim().take(60),
+                    "promoCode" to promoCode.trim().uppercase(Locale.US).take(32),
+                    "deliveryFeePkr" to 0L,
+                    "serviceChargePercent" to safeServicePct,
+                    "serviceChargePkr" to safeService,
+                    "taxLabel" to cleanTaxLabel,
+                    "taxPercent" to safeTaxPct,
+                    "taxPkr" to safeTax,
                     "totalPkr" to total,
                     "paymentMethod" to "CASH_COUNTER",
                     "status" to OrderStatus.PLACED.name,

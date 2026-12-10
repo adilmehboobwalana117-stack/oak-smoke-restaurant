@@ -2,17 +2,32 @@ package com.example.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +37,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -29,23 +47,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.formatPkr
 import com.example.services.MonthlyTrendPoint
+import com.example.services.StaffPhotoUtil
+import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
 import com.example.ui.theme.CrimsonEmber
 import com.example.ui.theme.EmberBorder
@@ -60,6 +88,125 @@ fun resolveDishDrawable(imageKey: String): Int = when (imageKey.lowercase()) {
     "platter" -> R.drawable.img_bbq_platter_1795434277784
     "kebabs", "bbq" -> R.drawable.img_smoked_kebabs_1795434278896
     else -> R.drawable.img_hero_banner_1795434279848
+}
+
+@Composable
+fun DishPhotoImage(
+    photoBase64: String,
+    fallbackImageKey: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val decoded = remember(photoBase64) { StaffPhotoUtil.decodeBase64ToImageBitmap(photoBase64) }
+    if (decoded != null) {
+        Image(
+            bitmap = decoded,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        Image(
+            painter = painterResource(resolveDishDrawable(fallbackImageKey)),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+fun CategoryPhotoThumb(
+    photoBase64: String,
+    label: String,
+    size: Dp = 24.dp,
+    modifier: Modifier = Modifier
+) {
+    val decoded = remember(photoBase64) { StaffPhotoUtil.decodeBase64ToImageBitmap(photoBase64) }
+    if (decoded != null) {
+        Surface(
+            shape = CircleShape,
+            border = BorderStroke(1.dp, SmokedAmber.copy(alpha = 0.7f)),
+            modifier = modifier.size(size)
+        ) {
+            Image(
+                bitmap = decoded,
+                contentDescription = "$label category photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/**
+ * Smooth spring press scale animation for tactile app buttons.
+ */
+fun Modifier.bouncyPress(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.94f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "bouncy_press_scale"
+    )
+    this.scale(scale)
+}
+
+/**
+ * Gentle breathing scale animation for high-priority CTA app buttons.
+ */
+fun Modifier.pulsingButtonGlow(
+    enabled: Boolean = true,
+    maxScale: Float = 1.035f
+): Modifier = composed {
+    if (!enabled) return@composed this
+    val transition = rememberInfiniteTransition(label = "cta_pulse_transition")
+    val pulse by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = maxScale,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cta_pulse_scale"
+    )
+    this.scale(pulse)
+}
+
+@Composable
+fun AnimatedPrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    pulse: Boolean = false,
+    shape: Shape = RoundedCornerShape(12.dp),
+    colors: ButtonColors = ButtonDefaults.buttonColors(
+        containerColor = SmokedAmber,
+        contentColor = CharcoalDeep
+    ),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        contentPadding = contentPadding,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .pulsingButtonGlow(enabled = pulse && enabled, maxScale = 1.03f)
+            .bouncyPress(interactionSource = interactionSource),
+        content = content
+    )
 }
 
 @Composable

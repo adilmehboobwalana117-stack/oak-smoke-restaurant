@@ -317,6 +317,27 @@ private fun CustomerOrderCard(
                         style = MonoPriceStyle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    val chargesSummary = buildList {
+                        if (order.serviceChargePkr > 0L) {
+                            val pct = if (order.serviceChargePercent > 0L) " (${order.serviceChargePercent}%)" else ""
+                            add("Service$pct: ${formatPkr(order.serviceChargePkr)}")
+                        }
+                        if (order.deliveryFeePkr > 0L) {
+                            add("Delivery: ${formatPkr(order.deliveryFeePkr)}")
+                        }
+                        if (order.taxPkr > 0L) {
+                            val lbl = order.taxLabel.ifBlank { "Tax" }
+                            val pct = if (order.taxPercent > 0L) " (${order.taxPercent}%)" else ""
+                            add("$lbl$pct: ${formatPkr(order.taxPkr)}")
+                        }
+                    }.joinToString(" · ")
+                    if (chargesSummary.isNotBlank()) {
+                        Text(
+                            text = chargesSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (order.discountPkr > 0L) {
                         Text(
                             text = "Saved ${formatPkr(order.discountPkr)} (${order.loyaltyPointsRedeemed} pts)",

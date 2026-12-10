@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name">Oak &amp; Smoke</string>
-    <string name="pwa_banner_title">Scan QR to Download App</string>
-    <string name="pwa_banner_subtitle">Tap QR to share public download for Android &amp; PC</string>
-    <string name="pwa_download_cta">Scan QR</string>
-    <string name="pwa_qr_modal_title">Scan QR &amp; Download App</string>
-    <string name="pwa_qr_open_browser">Open PC &amp; Web App (PWA)</string>
+    <string name="pwa_banner_title">1-Click App Download (Android &amp; iOS)</string>
+    <string name="pwa_banner_subtitle">Scan QR or tap for instant Android &amp; iPhone install</string>
+    <string name="pwa_download_cta">Get App</string>
+    <string name="pwa_qr_modal_title">1-Click Download &amp; QR</string>
+    <string name="pwa_qr_open_browser">1-Click Open PC &amp; Web App</string>
     <string name="pwa_qr_pin_shortcut">Add Shortcut</string>
-    <string name="pwa_qr_share_link">Share Link</string>
+    <string name="pwa_qr_share_link">Share Links</string>
     <string name="pwa_qr_copy_link">Copy Link</string>
     <string name="pwa_qr_print_poster">Print QR Card</string>
 </resources>

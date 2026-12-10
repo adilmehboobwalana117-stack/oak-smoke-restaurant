@@ -1,9 +1,12 @@
 package com.example.services
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -15,6 +18,7 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.R
 
 object LocalNotificationHelper {
@@ -24,12 +28,22 @@ object LocalNotificationHelper {
     private const val CHANNEL_ORDER_READY_SOUND_ID = "oak_smoke_order_ready_sound"
     private const val CHANNEL_ORDER_READY_SOUND_NAME = "Order Ready & Rider Sound Alerts"
 
-    private val VIBRATION_PATTERN = longArrayOf(0L, 350L, 180L, 350L)
+    private const val CHANNEL_ORDER_ALARM_ID = "oak_smoke_incoming_order_alarm"
+    private const val CHANNEL_ORDER_ALARM_NAME = "Incoming Order Ringing Alarm"
+
+    private const val CHANNEL_LIVE_MONITOR_ID = "oak_smoke_live_alert_service"
+    private const val CHANNEL_LIVE_MONITOR_NAME = "Oak & Smoke Always-On Alert Sync"
+
+    private val VIBRATION_PATTERN = longArrayOf(0L, 400L, 180L, 400L, 180L, 450L)
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val alarmSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: notifSoundUri
+
             val audioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -40,9 +54,10 @@ object LocalNotificationHelper {
                 CHANNEL_UPDATES_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Real-time COD order status, reservation updates, daily specials, and staff alerts."
-                setSound(soundUri, audioAttrs)
+                description = "Mandatory real-time order updates, table confirmations, app updates, and customer alerts."
+                setSound(notifSoundUri, audioAttrs)
                 enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
             val readySoundChannel = NotificationChannel(
@@ -50,19 +65,75 @@ object LocalNotificationHelper {
                 CHANNEL_ORDER_READY_SOUND_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Audible sound & vibration alerts sent to Riders and Customers when an order is Ready."
+                description = "Loud sound & vibration alerts sent to Riders, Staff, and Customers for order status & pickup."
                 val alertAttrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
-                setSound(soundUri, alertAttrs)
+                setSound(notifSoundUri, alertAttrs)
                 enableVibration(true)
                 vibrationPattern = VIBRATION_PATTERN
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val alarmChannel = NotificationChannel(
+                CHANNEL_ORDER_ALARM_ID,
+                CHANNEL_ORDER_ALARM_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Urgent ringing alerts for incoming restaurant orders and rider dispatch even when minimized."
+                val alarmAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                setSound(alarmSoundUri, alarmAttrs)
+                enableVibration(true)
+                vibrationPattern = VIBRATION_PATTERN
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val liveMonitorChannel = NotificationChannel(
+                CHANNEL_LIVE_MONITOR_ID,
+                CHANNEL_LIVE_MONITOR_NAME,
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps real-time order and delivery alerts active even when Oak & Smoke is minimized."
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             }
 
             manager.createNotificationChannel(updatesChannel)
             manager.createNotificationChannel(readySoundChannel)
+            manager.createNotificationChannel(alarmChannel)
+            manager.createNotificationChannel(liveMonitorChannel)
         }
+    }
+
+    fun createLaunchAppPendingIntent(context: Context, requestCode: Int = 1001): PendingIntent {
+        val intent = Intent(context.applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(context.applicationContext, requestCode, intent, flags)
+    }
+
+    fun buildForegroundMonitorNotification(context: Context, roleLabel: String): Notification {
+        ensureChannel(context)
+        return NotificationCompat.Builder(context, CHANNEL_LIVE_MONITOR_ID)
+            .setSmallIcon(R.drawable.ic_notification_flame)
+            .setContentTitle("Oak & Smoke Live Alerts ($roleLabel)")
+            .setContentText("Always-on order & delivery ring alerts active in background.")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(createLaunchAppPendingIntent(context, 4200))
+            .build()
     }
 
     fun playAlertSound(context: Context, isOrderReady: Boolean = true) {
@@ -112,18 +183,11 @@ object LocalNotificationHelper {
     ) {
         ensureChannel(context)
 
-        // Always play immediate audible alert in foreground when Order Ready / Rider Dispatch arrives
         if (withSoundAlert) {
             playAlertSound(context, isOrderReady = true)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+        if (!hasNotificationPermission(context)) return
 
         val channelId = if (withSoundAlert) CHANNEL_ORDER_READY_SOUND_ID else CHANNEL_UPDATES_ID
         val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -135,6 +199,8 @@ object LocalNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(if (withSoundAlert) NotificationCompat.CATEGORY_EVENT else NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(createLaunchAppPendingIntent(context, id))
             .setAutoCancel(true)
             .setSound(soundUri)
 
@@ -147,5 +213,57 @@ object LocalNotificationHelper {
         } catch (_: SecurityException) {
             // Permission not granted
         }
+    }
+
+    /**
+     * Urgent incoming order / rider dispatch notification that rings continuously
+     * and posts a high-priority heads-up notification even when the app is minimized.
+     */
+    fun showUrgentOrderNotification(
+        context: Context,
+        id: Int,
+        title: String,
+        message: String,
+        ringContinuousAlarm: Boolean = true,
+        alarmDurationSeconds: Int = IncomingOrderAlarmController.DEFAULT_ALARM_DURATION_SECONDS
+    ) {
+        ensureChannel(context)
+
+        if (ringContinuousAlarm) {
+            IncomingOrderAlarmController.startContinuousAlarm(context, alarmDurationSeconds)
+        }
+
+        if (!hasNotificationPermission(context)) return
+
+        val alarmSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ORDER_ALARM_ID)
+            .setSmallIcon(R.drawable.ic_notification_flame)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(createLaunchAppPendingIntent(context, id))
+            .setAutoCancel(true)
+            .setSound(alarmSoundUri)
+            .setVibrate(VIBRATION_PATTERN)
+
+        try {
+            NotificationManagerCompat.from(context).notify(id, builder.build())
+        } catch (_: SecurityException) {
+            // Permission not granted
+        }
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 }

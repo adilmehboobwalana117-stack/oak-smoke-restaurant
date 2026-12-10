@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.TableRestaurant
 import androidx.compose.material3.AlertDialog
@@ -77,6 +78,7 @@ fun OwnerTablesTab(viewModel: RestaurantViewModel) {
     var deletingTable by remember { mutableStateOf<DiningTable?>(null) }
     var qrTableDetail by remember { mutableStateOf<DiningTable?>(null) }
     var showAllTablesQrStudio by remember { mutableStateOf(false) }
+    var showRenumberDialog by remember { mutableStateOf(false) }
 
     val filteredTables = remember(tables, selectedZone) {
         if (selectedZone == null) tables else tables.filter { it.zone == selectedZone?.name }
@@ -92,10 +94,20 @@ fun OwnerTablesTab(viewModel: RestaurantViewModel) {
     ) {
         item {
             SectionHeader(
-                title = "Dining Tables & QR Studio",
-                subtitle = "${tables.size} tables ($activeCount active · $totalSeats seats)",
+                title = "Dining Tables & Hall Sync",
+                subtitle = "${tables.size} tables ($activeCount active · $totalSeats seats) · Auto-updates on all installed devices",
                 trailing = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { showRenumberDialog = true },
+                            border = BorderStroke(1.dp, CorianderGreen),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("renumber_hall_tables_btn")
+                        ) {
+                            Icon(Icons.Filled.FormatListNumbered, contentDescription = "Renumber Hall", tint = CorianderGreen, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Renumber", color = CorianderGreen)
+                        }
                         OutlinedButton(
                             onClick = { showAllTablesQrStudio = true },
                             border = BorderStroke(1.dp, SmokedAmber),
@@ -104,7 +116,7 @@ fun OwnerTablesTab(viewModel: RestaurantViewModel) {
                         ) {
                             Icon(Icons.Filled.QrCode2, contentDescription = "All Table QRs", tint = SmokedAmber, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("All QRs", color = SmokedAmber)
+                            Text("QRs", color = SmokedAmber)
                         }
                         Button(
                             onClick = { showCreateDialog = true },
@@ -406,6 +418,82 @@ fun OwnerTablesTab(viewModel: RestaurantViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { deletingTable = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showRenumberDialog) {
+        var targetZone by remember { mutableStateOf(selectedZone ?: SeatingZone.CHARCOAL_HALL) }
+        var prefix by remember { mutableStateOf("Table ") }
+        var startNumText by remember { mutableStateOf("1") }
+        val countInHall = tables.count { it.zone == targetZone.name }
+
+        AlertDialog(
+            onDismissRequest = { showRenumberDialog = false },
+            title = { Text("Renumber Hall Tables (Live Sync)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Renumber every table in the selected hall. Changes push immediately to all installed Staff, Customer & PC devices.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SeatingZone.entries.forEach { z ->
+                            FilterChip(
+                                selected = targetZone == z,
+                                onClick = {
+                                    targetZone = z
+                                    prefix = when (z) {
+                                        SeatingZone.CHARCOAL_HALL -> "Hall T-"
+                                        SeatingZone.FAMILY_CABIN -> "VIP Cabin "
+                                        SeatingZone.OUTDOOR_LAWN -> "Lawn T-"
+                                    }
+                                },
+                                label = { Text(z.displayLabel) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = prefix,
+                        onValueChange = { prefix = it.take(24) },
+                        label = { Text("Label Prefix (e.g., Hall T-, VIP Cabin )") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = startNumText,
+                        onValueChange = { startNumText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Starting Table Number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Preview: ${prefix.trim()} ${startNumText.toIntOrNull() ?: 1} … ($countInHall table(s) in ${targetZone.displayLabel})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SmokedAmber
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.batchRenumberHallTables(
+                            zone = targetZone,
+                            prefix = prefix.ifBlank { "Table " },
+                            startNumber = (startNumText.toIntOrNull() ?: 1).coerceAtLeast(1)
+                        )
+                        showRenumberDialog = false
+                    },
+                    enabled = countInHall > 0,
+                    colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
+                    modifier = Modifier.testTag("confirm_renumber_hall_btn")
+                ) {
+                    Text("Renumber & Sync", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenumberDialog = false }) { Text("Cancel") }
             }
         )
     }

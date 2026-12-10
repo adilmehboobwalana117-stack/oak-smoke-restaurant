@@ -969,5 +969,889 @@ test("Menu Categories allow Owner/Manager add & remove, custom MenuItem category
   );
 });
 
+test("Manager has full control over App Control, Loyalty, Discounts, Vendor Expenses, and Hall Tables", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_9";
+  const MANAGER_CRED_HASH = "99887766554433221100aabbccddeeff99887766554433221100aabbccddeeff";
+  const now = ts(-3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_1",
+      staffId: "OS-010",
+      credHash: MANAGER_CRED_HASH,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("users").doc(CUSTOMER_UID).set({
+      userId: CUSTOMER_UID,
+      displayName: "Tariq Customer",
+      email: "tariq@example.com",
+      phone: "03005556677",
+      deliveryAddress: "Hasilpur",
+      roleLabel: "CUSTOMER",
+      loyaltyPoints: 50,
+      notificationsEnabled: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("diningTables").doc("table_1").set({
+      catalogType: "TABLE",
+      label: "Table 1",
+      zone: "CHARCOAL_HALL",
+      capacity: 4,
+      available: true,
+      displayOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  // Manager updates App Control Panel, Loyalty Program & Global/Promo Discounts
+  await assertSucceeds(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      storeOpen: true,
+      storeNoticeBanner: "10% Family Feast Weekend Offer!",
+      codDeliveryEnabled: true,
+      tableQrOrderingEnabled: true,
+      takeawayEnabled: true,
+      reservationsEnabled: true,
+      deliveryFeePkr: 150,
+      freeDeliveryThresholdPkr: 2500,
+      minOrderPkr: 500,
+      serviceChargePercent: 5,
+      incomingOrderAlarmEnabled: true,
+      incomingOrderAlarmSeconds: 180,
+      loyaltyEnabled: true,
+      loyaltyEarnPer100Pkr: 2,
+      loyaltyPointValuePkr: 10,
+      minOrderForLoyaltyPkr: 500,
+      maxLoyaltyRedeemPercent: 40,
+      staffLoyaltyPerOrder: 5,
+      globalDiscountEnabled: true,
+      globalDiscountPercent: 10,
+      globalDiscountLabel: "Weekend Special",
+      promoCode: "OAK15",
+      promoDiscountPercent: 15,
+      promoMinOrderPkr: 1500,
+      updatedAt: ts(-500),
+    })
+  );
+
+  // Manager cannot hijack ownerUid
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      ownerUid: MANAGER_UID,
+      updatedAt: ts(-400),
+    })
+  );
+
+  // Manager can view & edit Customer & Staff loyalty points
+  await assertSucceeds(mgrDb.collection("users").get());
+  await assertSucceeds(
+    mgrDb.collection("users").doc(CUSTOMER_UID).update({
+      loyaltyPoints: 300,
+      updatedAt: ts(-400),
+    })
+  );
+  await assertSucceeds(
+    mgrDb.collection("staffMembers").doc("staff_grill_1").update({
+      loyaltyPoints: 250,
+      updatedAt: ts(-400),
+    })
+  );
+
+  // Manager can renumber & move tables between halls
+  await assertSucceeds(
+    mgrDb.collection("diningTables").doc("table_1").update({
+      label: "Family Cabin 101",
+      zone: "FAMILY_CABIN",
+      capacity: 8,
+      updatedAt: ts(-400),
+    })
+  );
+
+  // Manager can log and update Daily Expenses with Vendor Details
+  await assertSucceeds(
+    mgrDb.collection("expenses").doc("exp_vendor_1").set({
+      title: "Oak Charcoal & Mutton Supply",
+      category: "INGREDIENTS",
+      amountPkr: 24500,
+      vendorName: "Hasilpur Fresh Meat Traders",
+      vendorPhone: "0300-7788990",
+      invoiceNumber: "INV-2026-88",
+      paymentStatus: "CREDIT",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      notes: "Pay by Friday",
+      recordedByUid: MANAGER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    mgrDb.collection("expenses").doc("exp_vendor_1").update({
+      paymentStatus: "PAID",
+      updatedAt: ts(-300),
+    })
+  );
+
+  // Customer cannot write config or read expenses
+  await assertFails(
+    custDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      globalDiscountPercent: 90,
+      updatedAt: ts(-200),
+    })
+  );
+  await assertFails(custDb.collection("expenses").get());
+});
+
+test("Staff Duty & 1-Month Attendance System enforces Manager/Owner control and Staff self clock-in/out isolation", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_duty";
+  const now = ts(-3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_duty",
+      staffId: "OS-011",
+      credHash: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  // Staff self clocks IN for their own shift
+  await assertSucceeds(
+    staffDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-09").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      shiftType: "EVENING",
+      status: "PRESENT",
+      clockInTime: "16:00",
+      clockOutTime: "",
+      workedMinutes: 0,
+      notes: "On duty at charcoal pit",
+      markedByUid: STAFF_UID,
+      markedByRole: "STAFF",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Staff self clocks OUT on their own PRESENT record
+  await assertSucceeds(
+    staffDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-09").update({
+      clockOutTime: "23:55",
+      workedMinutes: 475,
+      updatedAt: ts(-1500),
+    })
+  );
+
+  // Staff can list ONLY their own duty logs; unfiltered query fails
+  await assertSucceeds(staffDb.collection("staffDutyLogs").where("linkedUid", "==", STAFF_UID).get());
+  await assertFails(staffDb.collection("staffDutyLogs").get());
+
+  // Manager marks Staff ABSENT on another date and DAY_OFF on another date
+  await assertSucceeds(
+    mgrDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-10").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      dateKey: "2026-12-10",
+      monthKey: "2026-12",
+      shiftType: "EVENING",
+      status: "ABSENT",
+      clockInTime: "",
+      clockOutTime: "",
+      workedMinutes: 0,
+      notes: "Uninformed absence",
+      markedByUid: MANAGER_UID,
+      markedByRole: "MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    mgrDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-11").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      dateKey: "2026-12-11",
+      monthKey: "2026-12",
+      shiftType: "EVENING",
+      status: "DAY_OFF",
+      clockInTime: "",
+      clockOutTime: "",
+      workedMinutes: 0,
+      notes: "Weekly scheduled day off",
+      markedByUid: MANAGER_UID,
+      markedByRole: "MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Staff CANNOT overwrite a Manager-marked ABSENT record to PRESENT!
+  await assertFails(
+    staffDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-10").update({
+      status: "PRESENT",
+      clockInTime: "16:00",
+      markedByUid: STAFF_UID,
+      markedByRole: "STAFF",
+      updatedAt: ts(-500),
+    })
+  );
+
+  // Manager and Owner can list the full 1-month sheet for all staff
+  await assertSucceeds(mgrDb.collection("staffDutyLogs").where("monthKey", "==", "2026-12").get());
+  await assertSucceeds(ownerDb.collection("staffDutyLogs").where("monthKey", "==", "2026-12").get());
+
+  // Customer is completely denied
+  await assertFails(custDb.collection("staffDutyLogs").get());
+  await assertFails(custDb.collection("staffDutyLogs").doc("staff_grill_1_2026-12-09").get());
+});
+
+test("Monthly & Daily Salary System enforces Owner/Manager disbursement, Staff self-slip isolation, and Customer denial", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_sal";
+  const now = ts(-3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_sal",
+      staffId: "OS-012",
+      credHash: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  // Owner updates staff pay cycle to DAILY with dailyWagePkr, CNIC ID, and Staff/CNIC photos
+  await assertSucceeds(
+    ownerDb.collection("staffMembers").doc("staff_grill_1").update({
+      salaryCycle: "DAILY",
+      dailyWagePkr: 1500,
+      monthlySalaryPkr: 45000,
+      cnicNumber: "31203-1234567-1",
+      profilePhotoBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+      cnicFrontPhotoBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+      cnicBackPhotoBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+      updatedAt: ts(-2000),
+    })
+  );
+
+  // Manager records a DAILY salary payout for staff_grill_1
+  await assertSucceeds(
+    mgrDb.collection("staffSalaryPayouts").doc("sal_daily_1").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      payCycle: "DAILY",
+      periodKey: "2026-12-09",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      baseAmountPkr: 1500,
+      presentDays: 1,
+      halfDays: 0,
+      absentDays: 0,
+      dayOffDays: 0,
+      bonusPkr: 200,
+      advanceOrDeductionPkr: 0,
+      netPaidPkr: 1700,
+      paymentMethod: "CASH",
+      paymentStatus: "PAID",
+      notes: "Evening shift daily wage + rush bonus",
+      paidByUid: MANAGER_UID,
+      paidByRole: "MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner records a MONTHLY salary settlement
+  await assertSucceeds(
+    ownerDb.collection("staffSalaryPayouts").doc("sal_monthly_1").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      payCycle: "MONTHLY",
+      periodKey: "2026-12",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      baseAmountPkr: 45000,
+      presentDays: 26,
+      halfDays: 1,
+      absentDays: 1,
+      dayOffDays: 2,
+      bonusPkr: 1000,
+      advanceOrDeductionPkr: 3000,
+      netPaidPkr: 43000,
+      paymentMethod: "BANK_TRANSFER",
+      paymentStatus: "PAID",
+      notes: "December monthly settlement",
+      paidByUid: OWNER_UID,
+      paidByRole: "OWNER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Staff can read ONLY their own salary slips; unfiltered list or forging a payout fails
+  await assertSucceeds(staffDb.collection("staffSalaryPayouts").where("linkedUid", "==", STAFF_UID).get());
+  await assertFails(staffDb.collection("staffSalaryPayouts").get());
+  await assertFails(
+    staffDb.collection("staffSalaryPayouts").doc("sal_fake").set({
+      staffDocId: "staff_grill_1",
+      staffId: "OS-102",
+      staffName: "Bilal Grill Master",
+      roleTier: "STAFF",
+      linkedUid: STAFF_UID,
+      payCycle: "DAILY",
+      periodKey: "2026-12-09",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      baseAmountPkr: 5000,
+      presentDays: 1,
+      halfDays: 0,
+      absentDays: 0,
+      dayOffDays: 0,
+      bonusPkr: 0,
+      advanceOrDeductionPkr: 0,
+      netPaidPkr: 5000,
+      paymentMethod: "CASH",
+      paymentStatus: "PAID",
+      notes: "Self payout hack",
+      paidByUid: STAFF_UID,
+      paidByRole: "MANAGER",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Manager can list all payouts, cannot delete; Owner can delete
+  await assertSucceeds(mgrDb.collection("staffSalaryPayouts").get());
+  await assertFails(mgrDb.collection("staffSalaryPayouts").doc("sal_daily_1").delete());
+  await assertSucceeds(ownerDb.collection("staffSalaryPayouts").doc("sal_daily_1").delete());
+
+  // Customer is completely denied
+  await assertFails(custDb.collection("staffSalaryPayouts").get());
+  await assertFails(custDb.collection("staffSalaryPayouts").doc("sal_monthly_1").get());
+});
+
+test("App Auto-Update broadcast config allows Owner/Manager updates and blocks Customer/Staff", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_update";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const seedNow = ts(-5000);
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_upd",
+      staffId: "OS-013",
+      credHash: "22334455667788990011aabbccddeeff22334455667788990011aabbccddeeff",
+      createdAt: seedNow,
+      updatedAt: seedNow,
+    });
+  });
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+  const now = ts(-1000);
+
+  // Owner can publish latest app version and mandatory update flag
+  await assertSucceeds(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      latestAppVersionCode: 4,
+      minSupportedVersionCode: 4,
+      latestAppVersionName: "4.0",
+      updateReleaseNotes: "Improved background order ringtone & faster POS.",
+      forceUpdateRequired: true,
+      updatedAt: now,
+    })
+  );
+
+  // Manager can also update release notes
+  await assertSucceeds(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      latestAppVersionCode: 5,
+      latestAppVersionName: "5.0",
+      forceUpdateRequired: false,
+      updatedAt: ts(-500),
+    })
+  );
+
+  // Invalid versionCode (0) is rejected
+  await assertFails(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      latestAppVersionCode: 0,
+      updatedAt: ts(-400),
+    })
+  );
+
+  // Staff and Customer cannot tamper with app update config
+  await assertFails(
+    staffDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      latestAppVersionCode: 99,
+      updatedAt: ts(-300),
+    })
+  );
+  await assertFails(
+    custDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      forceUpdateRequired: false,
+      updatedAt: ts(-200),
+    })
+  );
+});
+
+test("Tax, Service Charges & Delivery Charges give Owner full control and persist on Dine-In, Online & Takeaway invoices", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_tax";
+  const now = ts(-3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_tax",
+      staffId: "OS-014",
+      credHash: "33445566778899001122aabbccddeeff33445566778899001122aabbccddeeff",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  // Owner configures full Tax, Service Charge & Delivery Charge controls
+  await assertSucceeds(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      taxLabel: "PRA GST",
+      dineInTaxEnabled: true,
+      dineInTaxPercent: 16,
+      dineInServiceChargeEnabled: true,
+      serviceChargePercent: 5,
+      deliveryFeeEnabled: true,
+      deliveryFeePkr: 200,
+      freeDeliveryThresholdPkr: 3000,
+      deliveryTaxEnabled: true,
+      deliveryTaxPercent: 16,
+      takeawayTaxEnabled: true,
+      takeawayTaxPercent: 8,
+      updatedAt: ts(-1500),
+    })
+  );
+
+  // Manager CANNOT modify Owner-only tax control keys
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      dineInTaxPercent: 0,
+      updatedAt: ts(-1200),
+    })
+  );
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      takeawayTaxEnabled: false,
+      updatedAt: ts(-1100),
+    })
+  );
+
+  // Out-of-bounds taxPercent (>50%) is rejected even for Owner
+  await assertFails(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      dineInTaxPercent: 75,
+      updatedAt: ts(-1000),
+    })
+  );
+
+  // Dine-In order with Tax (16%) + Service Charge (5%) succeeds
+  await assertSucceeds(
+    staffDb.collection("orders").doc("order_dinein_tax").set({
+      orderNumber: "OS-8801",
+      userId: STAFF_UID,
+      orderType: "DINE_IN",
+      tableLabel: "Table 5",
+      customerName: "Dinner Guest",
+      customerPhone: "",
+      deliveryAddress: "Dine-In · Table 5",
+      itemsSummary: "1x Mutton Karahi",
+      itemsDetail: "1||Mutton Karahi||2000||2000",
+      itemCount: 1,
+      subtotalPkr: 2000,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      deliveryFeePkr: 0,
+      serviceChargePercent: 5,
+      serviceChargePkr: 100,
+      taxLabel: "PRA GST",
+      taxPercent: 16,
+      taxPkr: 320,
+      totalPkr: 2420,
+      paymentMethod: "CASH_COUNTER",
+      status: "GRILLING",
+      handledByStaffId: "OS-102",
+      notes: "",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      createdAt: ts(-900),
+      updatedAt: ts(-900),
+    })
+  );
+
+  // Online COD Delivery order with Delivery Fee (200) + Online Tax (16%) succeeds
+  await assertSucceeds(
+    custDb.collection("orders").doc("order_online_tax").set({
+      orderNumber: "OS-8802",
+      userId: CUSTOMER_UID,
+      orderType: "COD_DELIVERY",
+      tableLabel: "",
+      customerName: "Online Customer",
+      customerPhone: "03001234567",
+      deliveryAddress: "Model Town, Hasilpur",
+      customerLat: 29.6968,
+      customerLng: 72.5535,
+      locationLabel: "Model Town, Hasilpur",
+      hasLocation: true,
+      itemsSummary: "1x BBQ Platter",
+      itemsDetail: "1||BBQ Platter||2000||2000",
+      itemCount: 1,
+      subtotalPkr: 2000,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      deliveryFeePkr: 200,
+      serviceChargePercent: 0,
+      serviceChargePkr: 0,
+      taxLabel: "PRA GST",
+      taxPercent: 16,
+      taxPkr: 320,
+      totalPkr: 2520,
+      paymentMethod: "COD",
+      status: "PLACED",
+      handledByStaffId: "",
+      notes: "",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      createdAt: ts(-800),
+      updatedAt: ts(-800),
+    })
+  );
+
+  // Takeaway order with Takeaway Tax (8%) succeeds
+  await assertSucceeds(
+    staffDb.collection("orders").doc("order_takeaway_tax").set({
+      orderNumber: "OS-8803",
+      userId: STAFF_UID,
+      orderType: "TAKEAWAY",
+      tableLabel: "",
+      customerName: "Takeaway Guest",
+      customerPhone: "",
+      deliveryAddress: "Takeaway Counter",
+      itemsSummary: "1x Chicken Karahi",
+      itemsDetail: "1||Chicken Karahi||1000||1000",
+      itemCount: 1,
+      subtotalPkr: 1000,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      deliveryFeePkr: 0,
+      serviceChargePercent: 0,
+      serviceChargePkr: 0,
+      taxLabel: "PRA GST",
+      taxPercent: 8,
+      taxPkr: 80,
+      totalPkr: 1080,
+      paymentMethod: "CASH_COUNTER",
+      status: "GRILLING",
+      handledByStaffId: "OS-102",
+      notes: "",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      createdAt: ts(-700),
+      updatedAt: ts(-700),
+    })
+  );
+
+  // Negative taxPkr is rejected
+  await assertFails(
+    staffDb.collection("orders").doc("order_bad_tax").set({
+      orderNumber: "OS-8804",
+      userId: STAFF_UID,
+      orderType: "TAKEAWAY",
+      tableLabel: "",
+      customerName: "Bad Tax",
+      customerPhone: "",
+      deliveryAddress: "Takeaway",
+      itemsSummary: "1x Chicken Karahi",
+      itemCount: 1,
+      subtotalPkr: 1000,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      taxPkr: -50,
+      totalPkr: 950,
+      paymentMethod: "CASH_COUNTER",
+      status: "GRILLING",
+      handledByStaffId: "OS-102",
+      notes: "",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      createdAt: ts(-600),
+      updatedAt: ts(-600),
+    })
+  );
+});
+
+test("Dish & Category photos, Restaurant/Delivery hours, Staff auto-lock/timed access, and Owner customer/staff blocking enforce rules", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_hours";
+  const now = ts(-4000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_hours",
+      staffId: "OS-015",
+      credHash: "44556677889900112233aabbccddeeff44556677889900112233aabbccddeeff",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("users").doc(CUSTOMER_UID).set({
+      userId: CUSTOMER_UID,
+      displayName: "Blocked Candidate",
+      email: "cand@example.com",
+      phone: "03001112233",
+      deliveryAddress: "Hasilpur",
+      roleLabel: "CUSTOMER",
+      loyaltyPoints: 0,
+      notificationsEnabled: true,
+      blocked: false,
+      blockedReason: "",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  // Owner & Manager can attach photoBase64 to Menu Categories and Dishes
+  await assertSucceeds(
+    mgrDb.collection("menuCategories").doc("cat_photo_1").set({
+      catalogType: "CATEGORY",
+      code: "STEAKS",
+      displayLabel: "Charcoal Steaks",
+      displayOrder: 7,
+      photoBase64: "/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    mgrDb.collection("menuItems").doc("dish_photo_1").set({
+      catalogType: "MENU",
+      name: "Oak Smoked Ribeye",
+      category: "STEAKS",
+      description: "Flame-seared steak.",
+      pricePkr: 2400,
+      imageKey: "platter",
+      photoBase64: "/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      dailySpecial: true,
+      available: true,
+      spiceLevel: "MEDIUM",
+      prepMinutes: 25,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner configures Restaurant Open/Close, Delivery Hours, and Staff Auto-Lock / Time Permission
+  await assertSucceeds(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      restaurantOpenMinutes: 720,
+      restaurantCloseMinutes: 60,
+      deliveryStartMinutes: 780,
+      deliveryEndMinutes: 1410,
+      deliveryTimeEnforced: true,
+      staffAutoLockEnabled: true,
+      staffAutoLockGraceMinutes: 60,
+      staffRequireOwnerTimePermission: true,
+      updatedAt: ts(-2000),
+    })
+  );
+
+  // Manager can update open/close & delivery hours, but CANNOT change Owner-only staff lock settings
+  await assertSucceeds(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      deliveryStartMinutes: 750,
+      deliveryEndMinutes: 1380,
+      updatedAt: ts(-1800),
+    })
+  );
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      staffAutoLockEnabled: false,
+      updatedAt: ts(-1700),
+    })
+  );
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      staffRequireOwnerTimePermission: false,
+      updatedAt: ts(-1600),
+    })
+  );
+
+  // Owner grants timed access & blocks/unblocks staff member
+  await assertSucceeds(
+    ownerDb.collection("staffMembers").doc("staff_grill_1").update({
+      accessGrantStartMillis: Date.now(),
+      accessGrantUntilMillis: Date.now() + 7200000,
+      allowedStartMinutes: 720,
+      allowedEndMinutes: 1430,
+      accessGrantedByNote: "2h overtime granted by Owner",
+      blocked: false,
+      blockedReason: "",
+      updatedAt: ts(-1500),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("staffMembers").doc("staff_grill_1").update({
+      blocked: true,
+      blockedReason: "Suspended by Owner",
+      active: false,
+      updatedAt: ts(-1400),
+    })
+  );
+
+  // Owner blocks Customer -> Customer is blocked from placing new orders or reservations and cannot self-unblock
+  await assertSucceeds(
+    ownerDb.collection("users").doc(CUSTOMER_UID).update({
+      blocked: true,
+      blockedReason: "Fake COD orders",
+      updatedAt: ts(-1300),
+    })
+  );
+  await assertFails(
+    custDb.collection("users").doc(CUSTOMER_UID).update({
+      blocked: false,
+      updatedAt: ts(-1200),
+    })
+  );
+  await assertFails(
+    custDb.collection("orders").doc("order_blocked_cust").set({
+      orderNumber: "OS-9901",
+      userId: CUSTOMER_UID,
+      orderType: "COD_DELIVERY",
+      tableLabel: "",
+      customerName: "Blocked Candidate",
+      customerPhone: "03001112233",
+      deliveryAddress: "Hasilpur",
+      customerLat: 29.6968,
+      customerLng: 72.5535,
+      locationLabel: "Hasilpur",
+      hasLocation: true,
+      itemsSummary: "1x Karahi",
+      itemCount: 1,
+      subtotalPkr: 1500,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      totalPkr: 1500,
+      paymentMethod: "COD",
+      status: "PLACED",
+      handledByStaffId: "",
+      notes: "",
+      dateKey: "2026-12-09",
+      monthKey: "2026-12",
+      createdAt: ts(-1100),
+      updatedAt: ts(-1100),
+    })
+  );
+  await assertFails(
+    custDb.collection("reservations").doc("res_blocked_cust").set({
+      userId: CUSTOMER_UID,
+      customerName: "Blocked Candidate",
+      customerPhone: "03001112233",
+      partySize: 4,
+      dateLabel: "2026-12-10",
+      timeSlot: "08:00 PM",
+      seatingZone: "CHARCOAL_HALL",
+      status: "PENDING",
+      specialNotes: "",
+      createdAt: ts(-1100),
+      updatedAt: ts(-1100),
+    })
+  );
+
+  // Owner unblocks Customer -> Customer can place reservations again
+  await assertSucceeds(
+    ownerDb.collection("users").doc(CUSTOMER_UID).update({
+      blocked: false,
+      blockedReason: "",
+      updatedAt: ts(-1000),
+    })
+  );
+  await assertSucceeds(
+    custDb.collection("reservations").doc("res_unblocked_cust").set({
+      userId: CUSTOMER_UID,
+      customerName: "Blocked Candidate",
+      customerPhone: "03001112233",
+      partySize: 4,
+      dateLabel: "2026-12-10",
+      timeSlot: "08:00 PM",
+      seatingZone: "CHARCOAL_HALL",
+      status: "PENDING",
+      specialNotes: "",
+      createdAt: ts(-900),
+      updatedAt: ts(-900),
+    })
+  );
+});
+
+
+
+
+
 
 

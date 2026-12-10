@@ -2,11 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#14110F" />
-  <title>Oak &amp; Smoke Restaurant Hasilpur — PC &amp; Web App (POS · Kitchen · Admin · Menu)</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Oak &amp; Smoke" />
+  <title>Oak &amp; Smoke Restaurant Hasilpur — Android, iOS &amp; PC Web App (POS · Kitchen · Admin · Menu)</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
   <style>
     :root {
       --bg: #14110F;
@@ -265,7 +269,7 @@
         background: #fff !important;
         font-family: monospace;
         padding: 12px;
-        max-width: 360px;
+        max-width: 100%;
       }
     }
     @media (max-width: 960px) {
@@ -275,9 +279,46 @@
       .pos-grid { grid-template-columns: 1fr; }
       .ticket-panel { position: static; }
     }
+    #startup-update-gate {
+      position: fixed; inset: 0; z-index: 200;
+      background: radial-gradient(circle at center, rgba(230, 148, 69, 0.16), #14110F 65%);
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+      transition: opacity 0.25s ease;
+    }
+    #startup-update-gate.hidden { opacity: 0; pointer-events: none; }
+    .update-gate-card {
+      width: 100%; max-width: 360px; background: var(--surface);
+      border: 1px solid rgba(230, 148, 69, 0.55); border-radius: 20px;
+      padding: 28px 22px; text-align: center;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+    }
+    .update-gate-logo {
+      width: 64px; height: 64px; border-radius: 16px; margin-bottom: 12px;
+      animation: gatePulse 1.6s ease-in-out infinite;
+    }
+    @keyframes gatePulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+    }
+    .update-spinner {
+      width: 28px; height: 28px; margin: 14px auto 4px;
+      border: 3px solid rgba(230, 148, 69, 0.25);
+      border-top-color: var(--amber); border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
+  <div id="startup-update-gate" aria-live="polite">
+    <div class="update-gate-card">
+      <img class="update-gate-logo" src="./icon.svg" alt="Oak &amp; Smoke" />
+      <h2 style="margin:0 0 6px;color:var(--text);">Oak &amp; Smoke</h2>
+      <div id="startup-update-status" style="color:var(--amber);font-weight:700;font-size:14px;">Checking for updates&hellip;</div>
+      <p id="startup-update-sub" class="muted" style="margin:6px 0 0;">Automatically updating if a newer version is available.</p>
+      <div class="update-spinner"></div>
+    </div>
+  </div>
   <header>
     <div class="brand">
       <img src="./icon.svg" alt="Oak &amp; Smoke Logo" />
@@ -291,7 +332,7 @@
       <span id="queue-pill" class="pill amber" style="display:none">0 Pending Sync</span>
       <button id="alarm-toggle-btn" class="btn-sm" onclick="toggleOrderAlarm()">🔔 3-Min Alarm: ON</button>
       <button id="alarm-test-btn" class="btn-sm" onclick="toggleTestOrderAlarm()">▶ Test Sound</button>
-      <button id="download-app-btn" onclick="openPublicDownloadModal()">📱 Get Android App</button>
+      <button id="download-app-btn" onclick="openPublicDownloadModal()">📱 Get App (Android &amp; iOS)</button>
       <button id="install-pc-btn" class="btn-primary">⬇ Install on PC</button>
     </div>
   </header>
@@ -302,6 +343,8 @@
     <aside>
       <button class="nav-btn active" data-portal="pos"><span>🔥 Staff Counter POS</span><span class="pill amber" id="badge-tables">25</span></button>
       <button class="nav-btn" data-portal="kitchen"><span>🍳 Kitchen Display (KOT)</span><span class="pill amber" id="badge-kot">0</span></button>
+      <button class="nav-btn" data-portal="duty"><span>📅 Staff Duty (1-Month)</span></button>
+      <button class="nav-btn" data-portal="salary"><span>💵 Salary (Monthly/Daily)</span></button>
       <button class="nav-btn" data-portal="admin"><span>📊 Owner Admin Portal</span></button>
       <button class="nav-btn" data-portal="customer"><span>🍽️ Customer Digital Menu</span></button>
       <div class="nav-footer">
@@ -326,9 +369,15 @@
       CATEGORIES: 'oak_smoke_pc_categories_v1',
       TABLES: 'oak_smoke_pc_tables_v1',
       ORDERS: 'oak_smoke_pc_orders_v1',
-      EXPENSES: 'oak_smoke_pc_expenses_v1'
+      EXPENSES: 'oak_smoke_pc_expenses_v1',
+      CONFIG: 'oak_smoke_pc_config_v1',
+      STAFF: 'oak_smoke_pc_staff_v1',
+      DUTY: 'oak_smoke_pc_duty_v1',
+      SALARY_PAYOUTS: 'oak_smoke_pc_salary_payouts_v1'
     };
     const ANDROID_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.aistudio.oakandsmoke.hsplrk';
+    const UNIVERSAL_DOWNLOAD_URL = new URL('./download.html', window.location.href).href;
+    const IOS_INSTALL_URL = new URL('./download.html?platform=ios', window.location.href).href;
 
     const STARTER_MENU = [
       { id: 'dish_mutton_karahi', name: 'Oak Smoked Mutton Karahi', category: 'KARAHI', desc: 'Tender goat simmered in fresh tomatoes, ginger & green chilies over oak embers.', available: true, special: true, varieties: [ {label:'Quarter (250g)', price:1950}, {label:'Half (500g)', price:2850}, {label:'Full (1 Kg)', price:5200}, {label:'Family Handi (1.5 Kg)', price:7400} ] },
@@ -382,6 +431,52 @@
       }
     }
 
+    const DEFAULT_CONFIG = {
+      storeOpen: true,
+      storeNoticeBanner: '',
+      deliveryFeeEnabled: false,
+      deliveryFeePkr: 0,
+      freeDeliveryThresholdPkr: 2000,
+      taxLabel: 'GST',
+      dineInTaxEnabled: false,
+      dineInTaxPercent: 0,
+      dineInServiceChargeEnabled: false,
+      serviceChargePercent: 0,
+      deliveryTaxEnabled: false,
+      deliveryTaxPercent: 0,
+      takeawayTaxEnabled: false,
+      takeawayTaxPercent: 0,
+      loyaltyEnabled: true,
+      loyaltyEarnPer100: 1,
+      loyaltyPointValuePkr: 5,
+      staffLoyaltyPerOrder: 2,
+      globalDiscountEnabled: false,
+      globalDiscountPercent: 0,
+      globalDiscountLabel: 'Special Offer',
+      promoCode: '',
+      promoDiscountPercent: 0
+    };
+    const DEFAULT_STAFF = [
+      { id: 'stf_1', staffId: 'OS-MGR-01', fullName: 'Manager Ali', roleTier: 'MANAGER', shift: 'FULL_DAY', monthlySalaryPkr: 55000, dailyWagePkr: 1900, salaryCycle: 'MONTHLY', phone: '0300-1112233', cnicNumber: '', profilePhotoBase64: '', cnicFrontPhotoBase64: '', cnicBackPhotoBase64: '' },
+      { id: 'stf_2', staffId: 'OS-CHEF-01', fullName: 'Chef Usman', roleTier: 'STAFF', shift: 'EVENING', monthlySalaryPkr: 45000, dailyWagePkr: 1500, salaryCycle: 'MONTHLY', phone: '0301-2223344', cnicNumber: '', profilePhotoBase64: '', cnicFrontPhotoBase64: '', cnicBackPhotoBase64: '' },
+      { id: 'stf_3', staffId: 'OS-POS-01', fullName: 'Bilal Counter', roleTier: 'STAFF', shift: 'MORNING', monthlySalaryPkr: 32000, dailyWagePkr: 1100, salaryCycle: 'DAILY', phone: '0302-3334455', cnicNumber: '', profilePhotoBase64: '', cnicFrontPhotoBase64: '', cnicBackPhotoBase64: '' },
+      { id: 'stf_4', staffId: 'OS-RDR-01', fullName: 'Kamran Rider', roleTier: 'RIDER', shift: 'EVENING', monthlySalaryPkr: 28000, dailyWagePkr: 1000, salaryCycle: 'DAILY', phone: '0303-4445566', cnicNumber: '', profilePhotoBase64: '', cnicFrontPhotoBase64: '', cnicBackPhotoBase64: '' }
+    ];
+    function loadObj(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? { ...fallback, ...JSON.parse(raw) } : { ...fallback };
+      } catch { return { ...fallback }; }
+    }
+    function todayKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function nowHHmm() {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
     const state = {
       portal: (location.hash || '#pos').replace('#', '') || 'pos',
       categories: loadJson(STORAGE_KEYS.CATEGORIES, STARTER_CATEGORIES),
@@ -389,6 +484,15 @@
       tables: loadJson(STORAGE_KEYS.TABLES, build25StarterTables()),
       orders: loadJson(STORAGE_KEYS.ORDERS, []),
       expenses: loadJson(STORAGE_KEYS.EXPENSES, []),
+      config: loadObj(STORAGE_KEYS.CONFIG, DEFAULT_CONFIG),
+      staff: loadJson(STORAGE_KEYS.STAFF, DEFAULT_STAFF),
+      dutyLogs: loadJson(STORAGE_KEYS.DUTY, []),
+      salaryPayouts: loadJson(STORAGE_KEYS.SALARY_PAYOUTS, []),
+      dutyMonth: todayKey().slice(0, 7),
+      dutySelectedDate: todayKey(),
+      salarySubTab: 'MONTHLY',
+      salaryMonth: todayKey().slice(0, 7),
+      salaryDate: todayKey(),
       // POS transient state
       orderType: 'DINE_IN',
       zoneFilter: 'ALL',
@@ -397,6 +501,7 @@
       customerPhone: '',
       deliveryAddress: '',
       notes: '',
+      posDiscountPct: 0,
       search: '',
       category: 'ALL',
       selectedVarietyByDish: {},
@@ -445,6 +550,10 @@
       localStorage.setItem(STORAGE_KEYS.TABLES, JSON.stringify(state.tables));
       localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(state.orders));
       localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(state.expenses));
+      localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(state.config));
+      localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(state.staff));
+      localStorage.setItem(STORAGE_KEYS.DUTY, JSON.stringify(state.dutyLogs));
+      localStorage.setItem(STORAGE_KEYS.SALARY_PAYOUTS, JSON.stringify(state.salaryPayouts));
     }
 
     function fmtPkr(n) {
@@ -481,6 +590,50 @@
         });
       }
       return lines;
+    }
+
+    function computeOrderBilling(subtotalPkr, discountPkr, orderType, cfg = state.config) {
+      const safeSub = Math.max(0, Math.floor(Number(subtotalPkr) || 0));
+      const safeDisc = Math.max(0, Math.min(safeSub, Math.floor(Number(discountPkr) || 0)));
+      const taxableBase = Math.max(0, safeSub - safeDisc);
+      const taxLabel = String(cfg?.taxLabel || 'GST').trim() || 'GST';
+
+      const srvPct = (orderType === 'DINE_IN' && cfg?.dineInServiceChargeEnabled)
+        ? Math.max(0, Math.min(30, Number(cfg.serviceChargePercent) || 0))
+        : 0;
+      const serviceChargePkr = Math.floor((taxableBase * srvPct) / 100);
+
+      let deliveryFeePkr = 0;
+      if (orderType === 'COD_DELIVERY' && cfg?.deliveryFeeEnabled) {
+        const fee = Math.max(0, Number(cfg.deliveryFeePkr) || 0);
+        const freeOver = Math.max(0, Number(cfg.freeDeliveryThresholdPkr) || 0);
+        if (fee > 0 && (freeOver === 0 || safeSub < freeOver)) {
+          deliveryFeePkr = fee;
+        }
+      }
+
+      let taxPercent = 0;
+      if (orderType === 'DINE_IN' && cfg?.dineInTaxEnabled) {
+        taxPercent = Math.max(0, Math.min(50, Number(cfg.dineInTaxPercent) || 0));
+      } else if (orderType === 'COD_DELIVERY' && cfg?.deliveryTaxEnabled) {
+        taxPercent = Math.max(0, Math.min(50, Number(cfg.deliveryTaxPercent) || 0));
+      } else if (orderType === 'TAKEAWAY' && cfg?.takeawayTaxEnabled) {
+        taxPercent = Math.max(0, Math.min(50, Number(cfg.takeawayTaxPercent) || 0));
+      }
+      const taxPkr = Math.floor((taxableBase * taxPercent) / 100);
+      const totalPkr = Math.max(0, taxableBase + serviceChargePkr + deliveryFeePkr + taxPkr);
+
+      return {
+        subtotalPkr: safeSub,
+        discountPkr: safeDisc,
+        serviceChargePercent: srvPct,
+        serviceChargePkr,
+        deliveryFeePkr,
+        taxLabel: taxPkr > 0 ? taxLabel : '',
+        taxPercent,
+        taxPkr,
+        totalPkr
+      };
     }
 
     function updateNetworkBadge() {
@@ -533,10 +686,19 @@
           <td style="padding:4px 0;">${l.qty}x ${escapeHtml(l.name)}</td>
           <td style="text-align:right;padding:4px 0;">${fmtPkr(l.lineTotal)}</td>
         </tr>`).join('');
+      const sub = Number(order.subtotalPkr || order.lines.reduce((s, l) => s + l.lineTotal, 0));
+      const disc = Number(order.discountPkr || 0);
+      const srv = Number(order.serviceChargePkr || 0);
+      const srvPct = Number(order.serviceChargePercent || 0);
+      const deliv = Number(order.deliveryFeePkr || 0);
+      const tax = Number(order.taxPkr || 0);
+      const taxPct = Number(order.taxPercent || 0);
+      const taxName = escapeHtml(order.taxLabel || 'Tax');
+      const hasAdjustments = disc > 0 || srv > 0 || deliv > 0 || tax > 0;
       printDocument(`
         <h2 style="text-align:center;margin:0;">OAK &amp; SMOKE RESTAURANT</h2>
         <div style="text-align:center;font-size:12px;">Hasilpur, Pakistan · Authentic Karahi &amp; Smoked BBQ</div>
-        <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding:6px 0;margin-bottom:8px;">CUSTOMER BILL RECEIPT</div>
+        <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding:6px 0;margin-bottom:8px;">CUSTOMER BILL INVOICE</div>
         <div><strong>Bill #:</strong> ${escapeHtml(order.orderNumber)}</div>
         <div><strong>Type:</strong> ${escapeHtml(order.orderType)} ${order.tableLabel ? '· ' + escapeHtml(order.tableLabel) : ''}</div>
         ${order.customerName ? `<div><strong>Guest:</strong> ${escapeHtml(order.customerName)}</div>` : ''}
@@ -546,7 +708,12 @@
         <hr/>
         <table style="width:100%;border-collapse:collapse;font-size:13px;">${rows}</table>
         <hr/>
-        <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:bold;">
+        ${hasAdjustments ? `<div style="display:flex;justify-content:space-between;font-size:13px;"><span>Subtotal</span><span>${fmtPkr(sub)}</span></div>` : ''}
+        ${disc > 0 ? `<div style="display:flex;justify-content:space-between;font-size:13px;"><span>${escapeHtml(order.discountLabel || 'Discount')}</span><span>-${fmtPkr(disc)}</span></div>` : ''}
+        ${srv > 0 ? `<div style="display:flex;justify-content:space-between;font-size:13px;"><span>Service Charges${srvPct > 0 ? ` (${srvPct}%)` : ''}</span><span>+${fmtPkr(srv)}</span></div>` : ''}
+        ${deliv > 0 ? `<div style="display:flex;justify-content:space-between;font-size:13px;"><span>Delivery Charges</span><span>+${fmtPkr(deliv)}</span></div>` : ''}
+        ${tax > 0 ? `<div style="display:flex;justify-content:space-between;font-size:13px;"><span>${taxName}${taxPct > 0 ? ` (${taxPct}%)` : ''}</span><span>+${fmtPkr(tax)}</span></div>` : ''}
+        <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:bold;margin-top:4px;">
           <span>TOTAL PAYABLE (CASH/COD)</span>
           <span>${fmtPkr(order.totalPkr)}</span>
         </div>
@@ -559,12 +726,30 @@
       return String(str || '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
     }
 
-    function renderPos() {
+    window.openPosTablePickerModal = () => {
       const activeTables = state.tables.filter(t => t.available);
-      const visibleTables = state.zoneFilter === 'ALL'
-        ? activeTables
-        : activeTables.filter(t => t.zone === state.zoneFilter);
+      const visible = state.zoneFilter === 'ALL' ? activeTables : activeTables.filter(t => t.zone === state.zoneFilter);
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">Select Table (${activeTables.length})</h2>
+        <div class="chip-row" style="margin-bottom:10px;">
+          <button class="chip ${state.zoneFilter === 'ALL' ? 'active' : ''}" onclick="state.zoneFilter='ALL';openPosTablePickerModal()">All</button>
+          ${Object.entries(ZONES).map(([k, lbl]) => `
+            <button class="chip ${state.zoneFilter === k ? 'active' : ''}" onclick="state.zoneFilter='${k}';openPosTablePickerModal()">${lbl.split(' ')[0]}</button>
+          `).join('')}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px;max-height:55vh;overflow-y:auto;">
+          ${visible.map(t => `
+            <button class="${state.tableLabel === t.label ? 'btn-primary' : ''}" style="padding:10px 8px;" onclick="state.tableLabel='${escapeHtml(t.label)}';closeModal();render()">
+              <div style="font-weight:700;">${escapeHtml(t.label)}</div>
+              <div style="font-size:11px;opacity:0.8;">${t.capacity}p</div>
+            </button>
+          `).join('')}
+        </div>
+        <div style="text-align:right;margin-top:12px;"><button onclick="closeModal()">Close</button></div>
+      `);
+    };
 
+    function renderPos() {
       const visibleMenu = state.menu.filter(d => {
         const catOk = state.category === 'ALL' || d.category === state.category;
         const q = state.search.trim().toLowerCase();
@@ -574,119 +759,85 @@
 
       const lines = resolveLines(state.posCart);
       const totalItems = lines.reduce((s, l) => s + l.qty, 0);
-      const totalPkr = lines.reduce((s, l) => s + l.lineTotal, 0);
+      const subtotalPkr = lines.reduce((s, l) => s + l.lineTotal, 0);
+      const discPct = Math.max(0, Math.min(80, Number(state.posDiscountPct) || 0));
+      const discPkr = Math.floor((subtotalPkr * discPct) / 100);
+      const billing = computeOrderBilling(subtotalPkr, discPkr, state.orderType, state.config);
+      const totalPkr = billing.totalPkr;
 
       return `
         <div class="pos-grid">
-          <div style="display:flex;flex-direction:column;gap:14px;">
-            <div class="card">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-                <div>
-                  <h2>Staff Counter POS (Online &amp; Offline)</h2>
-                  <div class="muted">Select order type, pick from ${activeTables.length} tables, choose 1 of 4 varieties per dish, and fire straight to Kitchen.</div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="card" style="padding:12px;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div style="display:flex;gap:6px;">
+                  ${['DINE_IN','TAKEAWAY','COD_DELIVERY'].map(t => `
+                    <button class="chip ${state.orderType === t ? 'active' : ''}" onclick="setOrderType('${t}')">
+                      ${t === 'DINE_IN' ? 'Dine-In' : t === 'TAKEAWAY' ? 'Takeaway' : 'Delivery'}
+                    </button>
+                  `).join('')}
                 </div>
-              </div>
-              <div class="chip-row">
-                ${['DINE_IN','TAKEAWAY','COD_DELIVERY'].map(t => `
-                  <button class="chip ${state.orderType === t ? 'active' : ''}" onclick="setOrderType('${t}')">
-                    ${t === 'DINE_IN' ? 'Dine-In' : t === 'TAKEAWAY' ? 'Takeaway' : 'Phone COD'}
-                  </button>
-                `).join('')}
+                ${state.orderType === 'DINE_IN' ? `
+                  <button class="btn-copper btn-sm" style="padding:8px 14px;" onclick="openPosTablePickerModal()">🪑 ${escapeHtml(state.tableLabel)} ▾</button>
+                ` : ''}
+                <input style="flex:1;min-width:170px;" placeholder="🔍 Search dish..." value="${escapeHtml(state.search)}" oninput="state.search=this.value;render()" />
               </div>
 
-              ${state.orderType === 'DINE_IN' ? `
-                <div style="margin-top:8px;">
-                  <div class="muted" style="font-weight:700;color:var(--amber);">25 Dining Tables &amp; Cabins — Filter by Zone:</div>
-                  <div class="chip-row">
-                    <button class="chip ${state.zoneFilter === 'ALL' ? 'active' : ''}" onclick="setZoneFilter('ALL')">All (${activeTables.length})</button>
-                    ${Object.entries(ZONES).map(([k, lbl]) => {
-                      const c = activeTables.filter(t => t.zone === k).length;
-                      return `<button class="chip ${state.zoneFilter === k ? 'active' : ''}" onclick="setZoneFilter('${k}')">${lbl} (${c})</button>`;
-                    }).join('')}
-                  </div>
-                  <div class="chip-row" style="max-height:132px;overflow-y:auto;padding:4px 0;">
-                    ${visibleTables.map(t => `
-                      <button class="chip copper ${state.tableLabel === t.label ? 'active' : ''}" onclick="selectTable('${escapeHtml(t.label)}')">
-                        ${escapeHtml(t.label)} (${t.capacity}p)
-                      </button>
-                    `).join('')}
-                  </div>
+              ${state.orderType === 'COD_DELIVERY' ? `
+                <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin-top:8px;">
+                  <input placeholder="Customer Phone *" value="${escapeHtml(state.customerPhone)}" oninput="state.customerPhone=this.value" />
+                  <input placeholder="Delivery Address *" value="${escapeHtml(state.deliveryAddress)}" oninput="state.deliveryAddress=this.value" />
                 </div>
               ` : ''}
 
-              <div class="input-grid">
-                <input placeholder="Customer Name (optional)" value="${escapeHtml(state.customerName)}" oninput="state.customerName=this.value" />
-                <input placeholder="Phone ${state.orderType==='COD_DELIVERY'?'(required)':'(optional)'}" value="${escapeHtml(state.customerPhone)}" oninput="state.customerPhone=this.value" />
-                ${state.orderType === 'COD_DELIVERY' ? `<input placeholder="Hasilpur Delivery Address (required)" value="${escapeHtml(state.deliveryAddress)}" oninput="state.deliveryAddress=this.value" />` : ''}
-                <input placeholder="Kitchen Notes (spice level, serve order)" value="${escapeHtml(state.notes)}" oninput="state.notes=this.value" />
-              </div>
-            </div>
-
-            <div class="card">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <h3>Menu Catalog (4 Varieties Each)</h3>
-                <input style="max-width:280px;" placeholder="Search dish or variety..." value="${escapeHtml(state.search)}" oninput="state.search=this.value;render()" />
-              </div>
-              <div class="chip-row">
+              <div class="chip-row" style="margin-top:8px;margin-bottom:0;">
                 <button class="chip ${state.category === 'ALL' ? 'active' : ''}" onclick="state.category='ALL';render()">All</button>
                 ${state.categories.map(c => `
                   <button class="chip ${state.category === c.code ? 'active' : ''}" onclick="state.category='${escapeHtml(c.code)}';render()">${escapeHtml(c.label)}</button>
                 `).join('')}
               </div>
-              <div class="dish-list">
-                ${visibleMenu.map(dish => {
-                  const selIdx = state.selectedVarietyByDish[dish.id] || 0;
-                  const activeV = dish.varieties[selIdx] || dish.varieties[0];
-                  const k = cartKey(dish.id, activeV.label);
-                  const qty = state.posCart[k] || 0;
-                  const totalForDish = dish.varieties.reduce((s, v) => s + (state.posCart[cartKey(dish.id, v.label)] || 0), 0);
-                  return `
-                    <div class="dish-card ${totalForDish > 0 ? 'in-cart' : ''}">
-                      <div class="dish-top">
-                        <div>
-                          <div style="font-weight:700;font-size:14px;">${escapeHtml(dish.name)}</div>
-                          <div class="muted" style="font-size:11px;">${escapeHtml(catLabel(dish.category))}</div>
-                        </div>
-                        <span class="price">${fmtPkr(activeV.price)}</span>
-                      </div>
-                      <div class="variety-grid">
-                        ${dish.varieties.map((v, idx) => {
-                          const vq = state.posCart[cartKey(dish.id, v.label)] || 0;
-                          return `
-                            <button class="v-btn ${idx === selIdx ? 'active' : ''}" onclick="selectDishVariety('${dish.id}', ${idx})">
-                              <span>${escapeHtml(v.label)}${vq > 0 ? ` [${vq}]` : ''}</span>
-                              <span>${v.price}</span>
-                            </button>`;
-                        }).join('')}
-                      </div>
-                      <div class="qty-bar">
-                        <span class="muted" style="font-size:12px;">Selected: <strong>${escapeHtml(activeV.label)}</strong></span>
-                        <div class="qty-controls">
-                          ${qty > 0 ? `<button class="btn-sm" onclick="updateCart('posCart','${escapeHtml(k)}',-1)">−</button><strong>${qty}</strong>` : ''}
-                          <button class="btn-sm btn-primary" onclick="updateCart('posCart','${escapeHtml(k)}',1)">+ Add</button>
-                        </div>
-                      </div>
-                    </div>`;
-                }).join('')}
-              </div>
+            </div>
+
+            <div class="dish-list">
+              ${visibleMenu.map(dish => {
+                const totalForDish = dish.varieties.reduce((s, v) => s + (state.posCart[cartKey(dish.id, v.label)] || 0), 0);
+                return `
+                  <div class="dish-card ${totalForDish > 0 ? 'in-cart' : ''}" style="padding:10px;gap:8px;">
+                    <div class="dish-top">
+                      <div style="font-weight:700;font-size:14px;">${escapeHtml(dish.name)}</div>
+                      ${totalForDish > 0 ? `<span class="pill online">${totalForDish}</span>` : ''}
+                    </div>
+                    <div class="variety-grid">
+                      ${dish.varieties.map(v => {
+                        const k = cartKey(dish.id, v.label);
+                        const vq = state.posCart[k] || 0;
+                        return `
+                          <button class="v-btn ${vq > 0 ? 'active' : ''}" onclick="updateCart('posCart','${escapeHtml(k)}',1)">
+                            <span>${escapeHtml(v.label)}${vq > 0 ? ` (${vq})` : ''}</span>
+                            <span>${v.price}</span>
+                          </button>`;
+                      }).join('')}
+                    </div>
+                  </div>`;
+              }).join('')}
             </div>
           </div>
 
           <div class="card ticket-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <div>
-                <h2 style="color:var(--amber);">Live Order Ticket</h2>
+                <h2 style="color:var(--amber);margin:0;">Order Ticket</h2>
                 <div class="muted">${state.orderType === 'DINE_IN' ? 'Dine-In · ' + escapeHtml(state.tableLabel) : state.orderType}</div>
               </div>
               ${lines.length ? `<button class="btn-sm btn-danger" onclick="state.posCart={};render()">Clear</button>` : ''}
             </div>
 
             <div class="ticket-items">
-              ${lines.length === 0 ? `<div class="muted" style="padding:24px 0;text-align:center;">Pick a variety and tap <strong>+ Add</strong> on any dish to build this order.</div>` : lines.map(l => `
+              ${lines.length === 0 ? `<div class="muted" style="padding:28px 0;text-align:center;">Tap any dish variety on the left to add it in 1 click.</div>` : lines.map(l => `
                 <div class="ticket-line">
                   <div>
-                    <div style="font-weight:700;">${escapeHtml(l.name)}</div>
-                    <div class="price" style="font-size:12px;">${l.qty} × ${fmtPkr(l.unitPrice)} = ${fmtPkr(l.lineTotal)}</div>
+                    <div style="font-weight:700;font-size:13px;">${escapeHtml(l.name)}</div>
+                    <div class="price" style="font-size:12px;">${fmtPkr(l.lineTotal)}</div>
                   </div>
                   <div class="qty-controls">
                     <button class="btn-sm" onclick="updateCart('posCart','${escapeHtml(l.key)}',-1)">−</button>
@@ -697,16 +848,36 @@
               `).join('')}
             </div>
 
-            <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;justify-content:space-between;align-items:center;">
-              <div>
-                <div class="muted">${totalItems} item(s)</div>
-                <div style="font-weight:700;">Payable Total</div>
+            <details style="margin:6px 0;">
+              <summary style="cursor:pointer;font-size:12px;color:var(--amber);font-weight:700;">+ Notes / Guest / Discount ${discPct > 0 || state.notes ? '(Active)' : '(Optional)'}</summary>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+                <input placeholder="Kitchen Note (spice, no onion...)" value="${escapeHtml(state.notes)}" oninput="state.notes=this.value" />
+                <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:6px;">
+                  <input placeholder="Guest Name" value="${escapeHtml(state.customerName)}" oninput="state.customerName=this.value" />
+                  <input type="number" min="0" max="80" placeholder="Disc %" value="${state.posDiscountPct || ''}" oninput="state.posDiscountPct=Number(this.value||0);render()" />
+                </div>
               </div>
-              <div class="price" style="font-size:22px;">${fmtPkr(totalPkr)}</div>
+            </details>
+
+            <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:4px;">
+              ${(discPkr > 0 || billing.serviceChargePkr > 0 || billing.deliveryFeePkr > 0 || billing.taxPkr > 0) ? `
+                <div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Subtotal (${totalItems} item${totalItems===1?'':'s'})</span><span>${fmtPkr(subtotalPkr)}</span></div>
+              ` : ''}
+              ${discPkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--green);"><span>Discount (${discPct}%)</span><span>-${fmtPkr(discPkr)}</span></div>` : ''}
+              ${billing.serviceChargePkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Service Charges (${billing.serviceChargePercent}%)</span><span>+${fmtPkr(billing.serviceChargePkr)}</span></div>` : ''}
+              ${billing.deliveryFeePkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Delivery Charges</span><span>+${fmtPkr(billing.deliveryFeePkr)}</span></div>` : ''}
+              ${billing.taxPkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>${escapeHtml(billing.taxLabel || 'Tax')} (${billing.taxPercent}%)</span><span>+${fmtPkr(billing.taxPkr)}</span></div>` : ''}
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+                <div>
+                  <div class="muted">${totalItems} item(s)</div>
+                  <div style="font-weight:700;">Total</div>
+                </div>
+                <div class="price" style="font-size:22px;">${fmtPkr(totalPkr)}</div>
+              </div>
             </div>
 
-            <button class="btn-primary" style="width:100%;padding:13px;" ${lines.length === 0 ? 'disabled' : ''} onclick="submitPosOrder()">
-              🔥 ${navigator.onLine ? 'Send Direct to Kitchen & Print' : 'Save Offline to Kitchen & Print'}
+            <button class="btn-primary" style="width:100%;padding:13px;font-size:15px;" ${lines.length === 0 ? 'disabled' : ''} onclick="submitPosOrder()">
+              🔥 ${navigator.onLine ? 'Send Order & Print' : 'Save Offline & Print'}
             </button>
           </div>
         </div>
@@ -806,7 +977,10 @@
             </div>
             <div style="display:flex;gap:8px;">
               <button class="btn-primary" onclick="openDishModal(null)">+ Add 4-Variety Dish</button>
-              <button onclick="exportCsvReport()">⬇ Export Sales CSV</button>
+              <button class="btn-green" onclick="fillFourVarietiesAll()">✓ Fill 4 Varieties All</button>
+              <button onclick="printFinancialReportOffline('DAILY')">🖨 Offline Daily Report</button>
+              <button onclick="printFinancialReportOffline('MONTHLY')">🖨 Offline Monthly Report</button>
+              <button onclick="exportCsvReport()">⬇ Export CSV</button>
             </div>
           </div>
           <div class="dish-list">
@@ -832,13 +1006,87 @@
           </div>
         </div>
 
+        <div class="card" style="margin-bottom:16px;border-color:var(--amber);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h3 style="margin:0;color:var(--amber);">🧾 Tax, Service &amp; Delivery Charges</h3>
+                <span class="pill amber">OWNER FULL CONTROL</span>
+              </div>
+              <div class="muted">Configure Dine-In Tax &amp; Service Charges, Online Order Delivery Charges &amp; Tax, and Takeaway Invoice Tax.</div>
+            </div>
+            <button class="btn-primary btn-sm" onclick="saveTaxAndChargesSettings()">Save Tax &amp; Charges</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+            <div style="padding:10px;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+              <strong style="color:var(--amber);">Invoice Tax Label</strong>
+              <input id="cfg-tax-label" placeholder="e.g. GST / PRA Sales Tax" value="${escapeHtml(state.config.taxLabel || 'GST')}" />
+              <div class="muted" style="font-size:11px;">Printed on Customer Bills, Thermal Receipts &amp; Checkout.</div>
+            </div>
+            <div style="padding:10px;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+              <strong style="color:var(--amber);">🍽️ Dine-In (Dinner Customer)</strong>
+              <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-dinein-tax-en" ${state.config.dineInTaxEnabled ? 'checked' : ''} /> Enable Dine-In Tax</label>
+              <input id="cfg-dinein-tax-pct" type="number" min="0" max="50" placeholder="Dine-In Tax %" value="${state.config.dineInTaxPercent || 0}" />
+              <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-dinein-srv-en" ${state.config.dineInServiceChargeEnabled ? 'checked' : ''} /> Enable Service Charges</label>
+              <input id="cfg-dinein-srv-pct" type="number" min="0" max="30" placeholder="Service Charge %" value="${state.config.serviceChargePercent || 0}" />
+            </div>
+            <div style="padding:10px;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+              <strong style="color:var(--amber);">🛵 Online / Delivery Order</strong>
+              <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-deliv-en" ${state.config.deliveryFeeEnabled ? 'checked' : ''} /> Enable Delivery Charges</label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <input id="cfg-deliv-fee" type="number" min="0" placeholder="Delivery Fee PKR" value="${state.config.deliveryFeePkr || 0}" />
+                <input id="cfg-deliv-free" type="number" min="0" placeholder="Free Over PKR (0=never)" value="${state.config.freeDeliveryThresholdPkr || 0}" />
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-deliv-tax-en" ${state.config.deliveryTaxEnabled ? 'checked' : ''} /> Enable Online Order Tax</label>
+              <input id="cfg-deliv-tax-pct" type="number" min="0" max="50" placeholder="Online Tax %" value="${state.config.deliveryTaxPercent || 0}" />
+            </div>
+            <div style="padding:10px;border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+              <strong style="color:var(--amber);">🛍️ Takeaway Invoice</strong>
+              <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-takeaway-tax-en" ${state.config.takeawayTaxEnabled ? 'checked' : ''} /> Enable Takeaway Tax</label>
+              <input id="cfg-takeaway-tax-pct" type="number" min="0" max="50" placeholder="Takeaway Tax %" value="${state.config.takeawayTaxPercent || 0}" />
+              ${(() => {
+                const sDine = computeOrderBilling(2000, 0, 'DINE_IN', state.config);
+                const sOnline = computeOrderBilling(2000, 0, 'COD_DELIVERY', state.config);
+                const sTake = computeOrderBilling(2000, 0, 'TAKEAWAY', state.config);
+                return `<div class="muted" style="font-size:11px;margin-top:4px;border-top:1px solid var(--border);padding-top:6px;">
+                  <strong>Sample Rs. 2,000 Bill:</strong><br/>
+                  Dine-In: <strong>${fmtPkr(sDine.totalPkr)}</strong> (Svc ${fmtPkr(sDine.serviceChargePkr)}, Tax ${fmtPkr(sDine.taxPkr)})<br/>
+                  Online: <strong>${fmtPkr(sOnline.totalPkr)}</strong> (Deliv ${fmtPkr(sOnline.deliveryFeePkr)}, Tax ${fmtPkr(sOnline.taxPkr)})<br/>
+                  Takeaway: <strong>${fmtPkr(sTake.totalPkr)}</strong> (Tax ${fmtPkr(sTake.taxPkr)})
+                </div>`;
+              })()}
+            </div>
+          </div>
+        </div>
+
         <div class="card" style="margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
             <div>
-              <h3>25 Dining Tables &amp; Cabins Manager (${state.tables.length} Tables)</h3>
-              <div class="muted">Charcoal Main Hall (15), Family Cabins (5), Outdoor Grill Lawn (5) · Each table has a unique direct-order QR link.</div>
+              <h3>Owner App Control, Loyalty &amp; Discounts</h3>
+              <div class="muted">Control store status, notice banner, loyalty earn/redeem rates, store-wide discount % &amp; promo code.</div>
+            </div>
+            <button class="btn-primary btn-sm" onclick="saveAdminControlSettings()">Save Control Settings</button>
+          </div>
+          <div class="input-grid">
+            <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-open" ${state.config.storeOpen ? 'checked' : ''} /> Store Open</label>
+            <input id="cfg-banner" placeholder="Store Notice Banner" value="${escapeHtml(state.config.storeNoticeBanner || '')}" />
+            <label style="display:flex;align-items:center;gap:8px;"><input style="width:auto;" type="checkbox" id="cfg-loy-en" ${state.config.loyaltyEnabled ? 'checked' : ''} /> Loyalty Active</label>
+            <input id="cfg-loy-earn" type="number" placeholder="Pts / Rs.100" value="${state.config.loyaltyEarnPer100 || 1}" />
+            <input id="cfg-loy-val" type="number" placeholder="1 Pt = PKR" value="${state.config.loyaltyPointValuePkr || 5}" />
+            <input id="cfg-gdisc-pct" type="number" placeholder="Store Discount %" value="${state.config.globalDiscountPercent || 0}" />
+            <input id="cfg-promo" placeholder="Promo Code (e.g. OAK10)" value="${escapeHtml(state.config.promoCode || '')}" />
+            <input id="cfg-promo-pct" type="number" placeholder="Promo Off %" value="${state.config.promoDiscountPercent || 0}" />
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <h3>25 Dining Tables &amp; Hall Renumbering (${state.tables.length} Tables)</h3>
+              <div class="muted">Charcoal Main Hall (15), Family Cabins (5), Outdoor Grill Lawn (5) · Renumber any hall anytime.</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn-sm" onclick="openRenumberHallModal()"># Renumber Hall</button>
               <button class="btn-green" onclick="openAllTableQrsModal()">📱 25 Table QR Links &amp; Print</button>
               <button class="btn-primary" onclick="reset25Tables()">Reset / Load All 25 Tables</button>
             </div>
@@ -852,18 +1100,56 @@
           </div>
         </div>
 
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <h3>Operating Expenses &amp; Vendor Ledger (${state.expenses.length})</h3>
+              <div class="muted">Track vendor name, phone, invoice #, Paid/Credit status — included in Offline Daily &amp; Monthly Print Reports.</div>
+            </div>
+            <button class="btn-primary btn-sm" onclick="openExpenseModal()">+ Log Vendor Expense</button>
+          </div>
+          ${state.expenses.length === 0 ? `<p class="muted">No vendor expenses logged yet.</p>` : `
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${state.expenses.slice(0, 20).map(e => `
+                <div class="ticket-line">
+                  <div>
+                    <strong>${escapeHtml(e.title)}</strong>
+                    <span class="pill ${e.paymentStatus === 'CREDIT' ? 'offline' : 'online'}">${escapeHtml(e.paymentStatus || 'PAID')}</span>
+                    <div class="muted">
+                      ${e.vendorName ? `Vendor: ${escapeHtml(e.vendorName)}` : 'Direct'}
+                      ${e.vendorPhone ? ` · ${escapeHtml(e.vendorPhone)}` : ''}
+                      ${e.invoiceNumber ? ` · Inv #${escapeHtml(e.invoiceNumber)}` : ''}
+                      · ${escapeHtml(e.dateKey || todayKey())}
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="price" style="color:var(--red);">${fmtPkr(e.amountPkr)}</span>
+                    ${e.paymentStatus && e.paymentStatus !== 'PAID' ? `<button class="btn-sm btn-green" onclick="markExpensePaid('${e.id}')">Mark Paid</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <h3>Recent Orders &amp; Bills (${state.orders.length})</h3>
-            <button class="btn-sm" onclick="openExpenseModal()">+ Log Expense</button>
           </div>
           ${state.orders.length === 0 ? `<p class="muted">No orders recorded yet on this PC.</p>` : `
             <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
-              ${state.orders.slice(0, 15).map(o => `
+              ${state.orders.slice(0, 15).map(o => {
+                const extras = [
+                  o.serviceChargePkr > 0 ? `Svc: ${fmtPkr(o.serviceChargePkr)}` : '',
+                  o.deliveryFeePkr > 0 ? `Deliv: ${fmtPkr(o.deliveryFeePkr)}` : '',
+                  o.taxPkr > 0 ? `${escapeHtml(o.taxLabel || 'Tax')}: ${fmtPkr(o.taxPkr)}` : ''
+                ].filter(Boolean).join(' · ');
+                return `
                 <div class="ticket-line">
                   <div>
                     <strong>${escapeHtml(o.orderNumber)}</strong> · ${escapeHtml(o.orderType)} ${o.tableLabel ? '· ' + escapeHtml(o.tableLabel) : ''} · <span class="pill amber">${o.status}</span>
                     <div class="muted">${o.lines.map(l => `${l.qty}x ${escapeHtml(l.name)}`).join(', ')}</div>
+                    ${extras ? `<div class="muted" style="font-size:11px;color:var(--amber);">${extras}</div>` : ''}
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span class="price">${fmtPkr(o.totalPkr)}</span>
@@ -874,11 +1160,333 @@
                     <button class="btn-sm" onclick="printKotById('${o.id}')">KOT</button>
                     <button class="btn-sm btn-primary" onclick="printBillById('${o.id}')">Bill</button>
                   </div>
-                </div>
-              `).join('')}
+                </div>`;
+              }).join('')}
             </div>
           `}
         </div>
+      `;
+    }
+
+    function renderDuty() {
+      const [yr, mo] = state.dutyMonth.split('-').map(Number);
+      const daysInMonth = new Date(yr, mo, 0).getDate();
+      const monthLogs = state.dutyLogs.filter(l => (l.dateKey || '').startsWith(state.dutyMonth));
+      const logMap = {};
+      monthLogs.forEach(l => { logMap[`${l.staffId}::${l.dateKey}`] = l; });
+
+      return `
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <h2>📅 Staff Duty, Shifts &amp; 1-Month Attendance Sheet</h2>
+              <div class="muted">Mark daily IN / OUT / ABSENT / DAY OFF across Morning, Evening, Night &amp; Full Day shifts. Prints offline!</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="month" style="width:auto;" value="${state.dutyMonth}" onchange="state.dutyMonth=this.value;render()" />
+              <input type="date" style="width:auto;" value="${state.dutySelectedDate}" onchange="state.dutySelectedDate=this.value;render()" />
+              <button class="btn-green" onclick="openStaffKycModal(null)">+ Add Staff (CNIC &amp; Photos)</button>
+              <button class="btn-primary" onclick="printDutySheetOffline()">🖨 Print 1-Month Sheet (Offline)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <h3>Daily Roster — ${escapeHtml(state.dutySelectedDate)}</h3>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+            ${state.staff.map(s => {
+              const rec = logMap[`${s.staffId}::${state.dutySelectedDate}`];
+              const st = rec ? rec.status : 'UNMARKED';
+              return `
+                <div class="ticket-line" style="flex-wrap:wrap;">
+                  <div>
+                    <strong>${escapeHtml(s.fullName)}</strong> <span class="muted">(${escapeHtml(s.staffId)} · ${escapeHtml(s.roleTier)})</span>
+                    <div class="muted">${rec ? `${rec.shiftType} · ${rec.status} ${rec.clockIn ? '· IN ' + rec.clockIn : ''} ${rec.clockOut ? '· OUT ' + rec.clockOut : ''}` : 'Not marked for this date'}</div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <select style="width:auto;padding:5px 8px;" onchange="setStaffDefaultShift('${s.id}', this.value)">
+                      ${['MORNING','EVENING','NIGHT','FULL_DAY','SPLIT'].map(sh => `<option value="${sh}" ${(rec?.shiftType || s.shift)===sh?'selected':''}>${sh}</option>`).join('')}
+                    </select>
+                    <button class="btn-sm btn-green" onclick="markDuty('${s.id}','IN')">IN</button>
+                    <button class="btn-sm btn-primary" onclick="markDuty('${s.id}','OUT')">OUT</button>
+                    <button class="btn-sm btn-danger" onclick="markDuty('${s.id}','ABSENT')">ABSENT</button>
+                    <button class="btn-sm" onclick="markDuty('${s.id}','DAY_OFF')">DAY OFF</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="card" style="overflow-x:auto;">
+          <h3>1-Month Attendance Sheet (${escapeHtml(state.dutyMonth)})</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--border);text-align:left;">
+                <th style="padding:6px;min-width:130px;">Staff</th>
+                ${Array.from({length: daysInMonth}, (_, i) => `<th style="padding:4px;text-align:center;">${i+1}</th>`).join('')}
+                <th style="padding:6px;text-align:center;">P/A/O</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${state.staff.map(s => {
+                let p = 0, a = 0, o = 0;
+                const cells = Array.from({length: daysInMonth}, (_, i) => {
+                  const dk = `${state.dutyMonth}-${String(i+1).padStart(2,'0')}`;
+                  const l = logMap[`${s.staffId}::${dk}`];
+                  let code = '·', color = 'var(--muted)';
+                  if (l?.status === 'PRESENT') { code = 'P'; color = 'var(--green)'; p++; }
+                  else if (l?.status === 'LATE') { code = 'L'; color = 'var(--amber)'; p++; }
+                  else if (l?.status === 'HALF_DAY') { code = 'H'; color = 'var(--copper)'; p++; }
+                  else if (l?.status === 'ABSENT') { code = 'A'; color = 'var(--red)'; a++; }
+                  else if (l?.status === 'DAY_OFF') { code = 'O'; color = '#64B5F6'; o++; }
+                  return `<td style="padding:4px;text-align:center;font-weight:700;color:${color};border:1px solid var(--border);">${code}</td>`;
+                }).join('');
+                return `
+                  <tr>
+                    <td style="padding:6px;border:1px solid var(--border);font-weight:700;">${escapeHtml(s.fullName)}</td>
+                    ${cells}
+                    <td style="padding:6px;text-align:center;border:1px solid var(--border);font-family:monospace;">${p}/${a}/${o}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function formatPakistaniCnic(raw) {
+      const digits = String(raw || '').replace(/\D/g, '').slice(0, 13);
+      if (digits.length <= 5) return digits;
+      if (digits.length <= 12) return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+      return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
+    }
+    function isValidPakistaniCnic(raw) {
+      return String(raw || '').replace(/\D/g, '').length === 13;
+    }
+    function staffMonthlyRate(s) {
+      const m = Number(s.monthlySalaryPkr || 0);
+      if (m > 0) return m;
+      return Number(s.dailyWagePkr || 0) * 30;
+    }
+    function staffDailyRate(s) {
+      const d = Number(s.dailyWagePkr || 0);
+      if (d > 0) return d;
+      const m = Number(s.monthlySalaryPkr || 0);
+      return m > 0 ? Math.round(m / 30) : 0;
+    }
+    function computeMonthlyPayrollRow(s, monthKey) {
+      const logs = state.dutyLogs.filter(l => l.staffId === s.staffId && (l.dateKey || '').startsWith(monthKey));
+      let present = 0, late = 0, halfDay = 0, absent = 0, dayOff = 0;
+      logs.forEach(l => {
+        if (l.status === 'PRESENT') present++;
+        else if (l.status === 'LATE') late++;
+        else if (l.status === 'HALF_DAY') halfDay++;
+        else if (l.status === 'ABSENT') absent++;
+        else if (l.status === 'DAY_OFF') dayOff++;
+      });
+      const monthly = staffMonthlyRate(s);
+      const daily = staffDailyRate(s);
+      const cycle = s.salaryCycle || 'MONTHLY';
+      const payableDays = present + late + (halfDay * 0.5) + dayOff;
+      let earned = 0;
+      if (cycle === 'DAILY') {
+        earned = Math.round((present + late + (halfDay * 0.5)) * daily);
+      } else {
+        const deductDays = absent + (halfDay * 0.5);
+        earned = Math.max(0, monthly - Math.round(deductDays * daily));
+      }
+      const payouts = state.salaryPayouts.filter(p => p.staffId === s.staffId && (p.periodKey || '').startsWith(monthKey));
+      const paid = payouts.reduce((sum, p) => sum + Number(p.netPaidPkr || 0), 0);
+      return {
+        staff: s,
+        cycle,
+        monthly,
+        daily,
+        present,
+        late,
+        halfDay,
+        absent,
+        dayOff,
+        payableDays,
+        earned,
+        paid,
+        balance: Math.max(0, earned - paid)
+      };
+    }
+    function computeDailyPayrollRow(s, dateKey) {
+      const log = state.dutyLogs.find(l => l.staffId === s.staffId && l.dateKey === dateKey);
+      const st = log?.status || 'UNMARKED';
+      const daily = staffDailyRate(s);
+      let earned = 0;
+      if (st === 'PRESENT' || st === 'LATE') earned = daily;
+      else if (st === 'HALF_DAY') earned = Math.round(daily / 2);
+      const payouts = state.salaryPayouts.filter(p => p.staffId === s.staffId && p.periodKey === dateKey && p.salaryCycle === 'DAILY');
+      const paid = payouts.reduce((sum, p) => sum + Number(p.netPaidPkr || 0), 0);
+      return {
+        staff: s,
+        status: st,
+        daily,
+        earned,
+        paid,
+        balance: Math.max(0, earned - paid)
+      };
+    }
+
+    function renderSalary() {
+      const sub = state.salarySubTab || 'MONTHLY';
+      const mRows = state.staff.map(s => computeMonthlyPayrollRow(s, state.salaryMonth));
+      const dRows = state.staff.map(s => computeDailyPayrollRow(s, state.salaryDate));
+
+      let bodyHtml = '';
+      if (sub === 'MONTHLY') {
+        const totalEarned = mRows.reduce((a, r) => a + r.earned, 0);
+        const totalPaid = mRows.reduce((a, r) => a + r.paid, 0);
+        const totalBal = mRows.reduce((a, r) => a + r.balance, 0);
+        bodyHtml = `
+          <div class="kpi-grid">
+            <div class="kpi"><div class="muted">Monthly Earned (${escapeHtml(state.salaryMonth)})</div><div class="val">${fmtPkr(totalEarned)}</div><div class="muted">${mRows.length} staff members</div></div>
+            <div class="kpi"><div class="muted">Total Paid / Advances</div><div class="val" style="color:var(--green);">${fmtPkr(totalPaid)}</div><div class="muted">Logged to expenses</div></div>
+            <div class="kpi"><div class="muted">Remaining Balance Due</div><div class="val" style="color:var(--red);">${fmtPkr(totalBal)}</div><div class="muted">Auto-adjusted for absents</div></div>
+          </div>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+              <h3>Monthly Salary Calculator — ${escapeHtml(state.salaryMonth)}</h3>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input type="month" style="width:auto;" value="${state.salaryMonth}" onchange="state.salaryMonth=this.value;render()" />
+                <button class="btn-primary" onclick="printMonthlyPayrollSheetOffline()">🖨 Print Monthly Sheet (Offline)</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${mRows.map(r => `
+                <div class="ticket-line" style="flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    ${r.staff.profilePhotoBase64
+                      ? `<img src="data:image/jpeg;base64,${r.staff.profilePhotoBase64}" style="width:42px;height:42px;border-radius:50%;object-fit:cover;border:2px solid var(--green);" />`
+                      : `<div style="width:42px;height:42px;border-radius:50%;background:#2b231c;border:1px solid var(--amber);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--amber);">${escapeHtml((r.staff.fullName||'OS').slice(0,2).toUpperCase())}</div>`}
+                    <div>
+                      <strong>${escapeHtml(r.staff.fullName)}</strong> <span class="muted">(${escapeHtml(r.staff.staffId)} · ${escapeHtml(r.staff.roleTier)} · ${escapeHtml(r.cycle)})</span>
+                      <div class="muted">Base: ${fmtPkr(r.monthly)}/mo (${fmtPkr(r.daily)}/day) · P:${r.present + r.late} H:${r.halfDay} A:${r.absent} O:${r.dayOff}</div>
+                      <div style="font-size:12px;">Earned: <strong style="color:var(--amber);">${fmtPkr(r.earned)}</strong> · Paid: <strong style="color:var(--green);">${fmtPkr(r.paid)}</strong> · Balance: <strong style="color:${r.balance>0?'var(--red)':'var(--green)'};">${fmtPkr(r.balance)}</strong></div>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button class="btn-sm btn-green" onclick="openDisburseSalaryModal('${r.staff.id}','MONTHLY',false)">Pay Monthly</button>
+                    <button class="btn-sm" onclick="openDisburseSalaryModal('${r.staff.id}','MONTHLY',true)">Give Advance</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (sub === 'DAILY') {
+        const totalEarned = dRows.reduce((a, r) => a + r.earned, 0);
+        const totalPaid = dRows.reduce((a, r) => a + r.paid, 0);
+        const totalBal = dRows.reduce((a, r) => a + r.balance, 0);
+        bodyHtml = `
+          <div class="kpi-grid">
+            <div class="kpi"><div class="muted">Daily Wages Earned (${escapeHtml(state.salaryDate)})</div><div class="val">${fmtPkr(totalEarned)}</div><div class="muted">From Staff Duty attendance</div></div>
+            <div class="kpi"><div class="muted">Paid Today</div><div class="val" style="color:var(--green);">${fmtPkr(totalPaid)}</div><div class="muted">Cash / Bank / Wallet</div></div>
+            <div class="kpi"><div class="muted">Remaining Daily Due</div><div class="val" style="color:var(--red);">${fmtPkr(totalBal)}</div><div class="muted">Instant daily payout</div></div>
+          </div>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+              <h3>Daily Salary / Dihari Payouts — ${escapeHtml(state.salaryDate)}</h3>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input type="date" style="width:auto;" value="${state.salaryDate}" onchange="state.salaryDate=this.value;render()" />
+                <button class="btn-primary" onclick="printDailyWageSheetOffline()">🖨 Print Daily Sheet (Offline)</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${dRows.map(r => `
+                <div class="ticket-line" style="flex-wrap:wrap;">
+                  <div>
+                    <strong>${escapeHtml(r.staff.fullName)}</strong> <span class="muted">(${escapeHtml(r.staff.staffId)} · ${escapeHtml(r.staff.roleTier)})</span>
+                    <span class="pill ${r.status==='PRESENT'||r.status==='LATE'?'online':r.status==='ABSENT'?'offline':'amber'}">${escapeHtml(r.status)}</span>
+                    <div class="muted">Daily Rate: ${fmtPkr(r.daily)}/day · Earned Today: <strong style="color:var(--amber);">${fmtPkr(r.earned)}</strong> · Paid: <strong style="color:var(--green);">${fmtPkr(r.paid)}</strong> · Due: <strong style="color:${r.balance>0?'var(--red)':'var(--green)'};">${fmtPkr(r.balance)}</strong></div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn-sm btn-green" onclick="openDisburseSalaryModal('${r.staff.id}','DAILY',false)">Pay Daily Wage</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (sub === 'STAFF_KYC') {
+        bodyHtml = `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+              <div>
+                <h3>Staff &amp; Riders Directory — Mandatory CNIC &amp; Photos (${state.staff.length})</h3>
+                <div class="muted">Every new Staff member or Rider requires a valid 13-digit Pakistani CNIC ID number, Profile Photo &amp; CNIC Front Photo.</div>
+              </div>
+              <button class="btn-primary" onclick="openStaffKycModal(null)">+ Add Staff / Rider (CNIC + Photos)</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${state.staff.map(s => `
+                <div class="ticket-line" style="flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    ${s.profilePhotoBase64
+                      ? `<img src="data:image/jpeg;base64,${s.profilePhotoBase64}" style="width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid var(--green);" />`
+                      : `<div style="width:46px;height:46px;border-radius:50%;background:#2b231c;border:1px solid var(--amber);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--amber);">${escapeHtml((s.fullName||'OS').slice(0,2).toUpperCase())}</div>`}
+                    <div>
+                      <strong>${escapeHtml(s.fullName)}</strong> <span class="muted">(${escapeHtml(s.staffId)} · ${escapeHtml(s.roleTier)})</span>
+                      <div style="font-size:12px;color:${s.cnicNumber?'var(--green)':'var(--red)'};">CNIC: ${escapeHtml(s.cnicNumber || 'Not uploaded yet')} · Photos: ${s.profilePhotoBase64 && s.cnicFrontPhotoBase64 ? 'Verified ✓' : 'Incomplete'}</div>
+                      <div class="muted">Cycle: ${escapeHtml(s.salaryCycle || 'MONTHLY')} · Monthly: ${fmtPkr(staffMonthlyRate(s))} · Daily: ${fmtPkr(staffDailyRate(s))}/day ${s.phone ? '· ' + escapeHtml(s.phone) : ''}</div>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button class="btn-sm btn-green" onclick="openStaffCnicViewer('${s.id}')">🪪 View CNIC &amp; Photos</button>
+                    <button class="btn-sm" onclick="openStaffKycModal('${s.id}')">Edit</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        bodyHtml = `
+          <div class="card">
+            <h3>Salary Payslip History (${state.salaryPayouts.length})</h3>
+            ${state.salaryPayouts.length === 0 ? `<p class="muted">No salary payouts recorded yet. Pay a Monthly or Daily salary to generate printable payslips.</p>` : `
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+                ${state.salaryPayouts.map(p => `
+                  <div class="ticket-line" style="flex-wrap:wrap;">
+                    <div>
+                      <strong>${escapeHtml(p.staffName)}</strong> <span class="muted">(${escapeHtml(p.staffId)} · ${escapeHtml(p.salaryCycle)} · ${escapeHtml(p.periodKey)})</span>
+                      <span class="pill ${p.status==='ADVANCE'?'amber':'online'}">${escapeHtml(p.status)}</span>
+                      <div class="muted">Method: ${escapeHtml(p.paymentMethod)} · Gross: ${fmtPkr(p.grossEarnedPkr)} + Bonus ${fmtPkr(p.bonusPkr)} - Ded ${fmtPkr(p.deductionPkr)} ${p.notes ? '· ' + escapeHtml(p.notes) : ''}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="price" style="color:var(--green);">${fmtPkr(p.netPaidPkr)}</span>
+                      <button class="btn-sm btn-primary" onclick="printSalarySlipOffline('${p.id}')">🖨 Payslip</button>
+                      <button class="btn-sm btn-danger" onclick="deleteSalaryPayout('${p.id}')">Delete</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <h2>💵 Monthly &amp; Daily Salary System &amp; Staff CNIC KYC</h2>
+              <div class="muted">Linked directly with 1-Month Staff Duty attendance. Auto-logs payouts to Expenses &amp; prints offline payslips.</div>
+            </div>
+            <div class="chip-row">
+              <button class="chip ${sub==='MONTHLY'?'active':''}" onclick="state.salarySubTab='MONTHLY';render()">Monthly Salary</button>
+              <button class="chip ${sub==='DAILY'?'active':''}" onclick="state.salarySubTab='DAILY';render()">Daily Salary</button>
+              <button class="chip ${sub==='STAFF_KYC'?'active':''}" onclick="state.salarySubTab='STAFF_KYC';render()">Staff &amp; CNIC (${state.staff.length})</button>
+              <button class="chip ${sub==='HISTORY'?'active':''}" onclick="state.salarySubTab='HISTORY';render()">Payslips (${state.salaryPayouts.length})</button>
+            </div>
+          </div>
+        </div>
+        ${bodyHtml}
       `;
     }
 
@@ -890,8 +1498,10 @@
         return d.available && catOk && qOk;
       });
       const lines = resolveLines(state.custCart);
-      const total = lines.reduce((s, l) => s + l.lineTotal, 0);
+      const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
       const isTableMode = Boolean(state.custTableLabel);
+      const custBilling = computeOrderBilling(subtotal, 0, isTableMode ? 'DINE_IN' : 'COD_DELIVERY', state.config);
+      const total = custBilling.totalPkr;
 
       return `
         <div class="pos-grid">
@@ -984,9 +1594,17 @@
                 </div>
               `).join('')}
             </div>
-            <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;justify-content:space-between;">
-              <strong>${isTableMode ? 'Pay at Counter / Table' : 'COD Payable'}</strong>
-              <span class="price" style="font-size:20px;${isTableMode ? 'color:var(--green);' : ''}">${fmtPkr(total)}</span>
+            <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:4px;">
+              ${(custBilling.serviceChargePkr > 0 || custBilling.deliveryFeePkr > 0 || custBilling.taxPkr > 0) ? `
+                <div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Subtotal</span><span>${fmtPkr(subtotal)}</span></div>
+              ` : ''}
+              ${custBilling.serviceChargePkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Service Charges (${custBilling.serviceChargePercent}%)</span><span>+${fmtPkr(custBilling.serviceChargePkr)}</span></div>` : ''}
+              ${custBilling.deliveryFeePkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>Delivery Charges</span><span>+${fmtPkr(custBilling.deliveryFeePkr)}</span></div>` : ''}
+              ${custBilling.taxPkr > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;" class="muted"><span>${escapeHtml(custBilling.taxLabel || 'Tax')} (${custBilling.taxPercent}%)</span><span>+${fmtPkr(custBilling.taxPkr)}</span></div>` : ''}
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+                <strong>${isTableMode ? 'Pay at Counter / Table' : 'COD Payable'}</strong>
+                <span class="price" style="font-size:20px;${isTableMode ? 'color:var(--green);' : ''}">${fmtPkr(total)}</span>
+              </div>
             </div>
             <div class="input-grid" style="grid-template-columns:1fr;">
               <input id="cust-name" placeholder="Your Full Name ${isTableMode ? '(optional)' : ''}" />
@@ -1038,6 +1656,8 @@
       });
       const root = document.getElementById('portal-root');
       if (state.portal === 'kitchen') root.innerHTML = renderKitchen();
+      else if (state.portal === 'duty') root.innerHTML = renderDuty();
+      else if (state.portal === 'salary') root.innerHTML = renderSalary();
       else if (state.portal === 'admin') root.innerHTML = renderAdmin();
       else if (state.portal === 'customer') root.innerHTML = renderCustomer();
       else root.innerHTML = renderPos();
@@ -1063,6 +1683,10 @@
         showToast('Enter customer phone & Hasilpur address for Phone COD.');
         return;
       }
+      const subtotalPkr = lines.reduce((s, l) => s + l.lineTotal, 0);
+      const discPct = Math.max(0, Math.min(80, Number(state.posDiscountPct) || 0));
+      const discPkr = Math.floor((subtotalPkr * discPct) / 100);
+      const billing = computeOrderBilling(subtotalPkr, discPkr, state.orderType, state.config);
       const order = {
         id: 'ord_' + Date.now(),
         orderNumber: 'OS-' + String(Math.floor(1000 + Math.random() * 9000)),
@@ -1073,7 +1697,16 @@
         deliveryAddress: state.orderType === 'COD_DELIVERY' ? state.deliveryAddress.trim() : '',
         notes: state.notes.trim(),
         lines,
-        totalPkr: lines.reduce((s, l) => s + l.lineTotal, 0),
+        subtotalPkr,
+        discountPkr: discPkr,
+        discountLabel: discPkr > 0 ? `Counter Discount (${discPct}%)` : '',
+        deliveryFeePkr: billing.deliveryFeePkr,
+        serviceChargePercent: billing.serviceChargePercent,
+        serviceChargePkr: billing.serviceChargePkr,
+        taxLabel: billing.taxLabel,
+        taxPercent: billing.taxPercent,
+        taxPkr: billing.taxPkr,
+        totalPkr: billing.totalPkr,
         status: 'PLACED',
         pendingSync: !navigator.onLine,
         createdAt: Date.now()
@@ -1084,6 +1717,7 @@
       state.customerPhone = '';
       state.deliveryAddress = '';
       state.notes = '';
+      state.posDiscountPct = 0;
       saveAll();
       render();
       openPostOrderModal(order);
@@ -1105,8 +1739,10 @@
       const name = (document.getElementById('cust-name')?.value || '').trim();
       const phone = (document.getElementById('cust-phone')?.value || '').trim();
       const isTableMode = Boolean(state.custTableLabel);
+      const subtotalPkr = lines.reduce((s, l) => s + l.lineTotal, 0);
       if (isTableMode) {
         const notes = (document.getElementById('cust-notes')?.value || '').trim();
+        const billing = computeOrderBilling(subtotalPkr, 0, 'DINE_IN', state.config);
         const order = {
           id: 'ord_' + Date.now(),
           orderNumber: 'OS-' + String(Math.floor(1000 + Math.random() * 9000)),
@@ -1117,7 +1753,16 @@
           deliveryAddress: '',
           notes: notes || `Table QR Self-Order (${state.custTableLabel})`,
           lines,
-          totalPkr: lines.reduce((s, l) => s + l.lineTotal, 0),
+          subtotalPkr,
+          discountPkr: 0,
+          discountLabel: '',
+          deliveryFeePkr: 0,
+          serviceChargePercent: billing.serviceChargePercent,
+          serviceChargePkr: billing.serviceChargePkr,
+          taxLabel: billing.taxLabel,
+          taxPercent: billing.taxPercent,
+          taxPkr: billing.taxPkr,
+          totalPkr: billing.totalPkr,
           status: 'PLACED',
           pendingSync: !navigator.onLine,
           createdAt: Date.now()
@@ -1135,6 +1780,7 @@
         showToast('Please enter your phone number and Hasilpur delivery address.');
         return;
       }
+      const billing = computeOrderBilling(subtotalPkr, 0, 'COD_DELIVERY', state.config);
       const order = {
         id: 'ord_' + Date.now(),
         orderNumber: 'OS-' + String(Math.floor(1000 + Math.random() * 9000)),
@@ -1145,7 +1791,16 @@
         deliveryAddress: addr,
         notes: 'Customer Web App COD Order',
         lines,
-        totalPkr: lines.reduce((s, l) => s + l.lineTotal, 0),
+        subtotalPkr,
+        discountPkr: 0,
+        discountLabel: '',
+        deliveryFeePkr: billing.deliveryFeePkr,
+        serviceChargePercent: 0,
+        serviceChargePkr: 0,
+        taxLabel: billing.taxLabel,
+        taxPercent: billing.taxPercent,
+        taxPkr: billing.taxPkr,
+        totalPkr: billing.totalPkr,
         status: 'PLACED',
         pendingSync: !navigator.onLine,
         createdAt: Date.now()
@@ -1227,12 +1882,18 @@
     window.closeModal = () => document.getElementById('modal-backdrop').classList.remove('open');
 
     function openPostOrderModal(order) {
+      const breakdownLines = [
+        order.serviceChargePkr > 0 ? `Service Charges (${order.serviceChargePercent || 0}%): +${fmtPkr(order.serviceChargePkr)}` : '',
+        order.deliveryFeePkr > 0 ? `Delivery Charges: +${fmtPkr(order.deliveryFeePkr)}` : '',
+        order.taxPkr > 0 ? `${escapeHtml(order.taxLabel || 'Tax')} (${order.taxPercent || 0}%): +${fmtPkr(order.taxPkr)}` : ''
+      ].filter(Boolean).join('<br/>');
       openModal(`
         <h2 style="color:var(--green);margin-top:0;">✓ Order ${escapeHtml(order.orderNumber)} Created</h2>
         <div class="pill ${order.pendingSync ? 'offline' : 'online'}" style="margin-bottom:10px;">
           ${order.pendingSync ? 'Saved Offline · Auto-Syncs Online' : 'Sent Direct to Kitchen'}
         </div>
         <p>${order.lines.map(l => `${l.qty}x ${escapeHtml(l.name)}`).join('<br/>')}</p>
+        ${breakdownLines ? `<p class="muted" style="font-size:12px;">${breakdownLines}</p>` : ''}
         <p class="price" style="font-size:18px;">Total: ${fmtPkr(order.totalPkr)}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
           <button class="btn-copper" style="flex:1;" onclick="printKotById('${order.id}')">🖨 Print KOT (Kitchen Only)</button>
@@ -1283,14 +1944,31 @@
       render();
     };
 
+    window.openIosInstallGuide = () => {
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">Install Oak &amp; Smoke on iPhone &amp; iPad (iOS)</h2>
+        <p class="muted">Install Oak &amp; Smoke right on your iPhone or iPad Home Screen with full-screen app experience &amp; instant access:</p>
+        <ol style="line-height:1.8;padding-left:20px;">
+          <li>Open this page in <strong>Safari</strong> on your iPhone or iPad.</li>
+          <li>Tap the <strong>Share</strong> button (square with upward arrow &#x2B06;) at the bottom of Safari.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</li>
+        </ol>
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button class="btn-primary" style="flex:1;" onclick="navigator.clipboard?.writeText('${IOS_INSTALL_URL}').then(()=>showToast('iOS 1-click link copied!'))">📋 Copy iOS Install Link</button>
+          <button onclick="closeModal()">Done</button>
+        </div>
+      `);
+    };
+
     window.openPublicDownloadModal = () => {
       openModal(`
-        <h2 style="margin-top:0;color:var(--amber);">Download Oak &amp; Smoke App</h2>
-        <p class="muted">Open for everyone in Hasilpur — download the Android app or install directly on your PC with no verification code required.</p>
+        <h2 style="margin-top:0;color:var(--amber);">1-Click Download — Android &amp; iOS</h2>
+        <p class="muted">Open for everyone in Hasilpur — instant 1-click app install for Android, iPhone/iPad (iOS), and Windows/Mac PC.</p>
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px;">
-          <a class="btn btn-primary" style="text-align:center;text-decoration:none;" href="${ANDROID_PLAY_URL}" target="_blank" rel="noopener">📱 Download Android App (Google Play)</a>
-          <button class="btn-green" onclick="closeModal();document.getElementById('install-pc-btn').click();">💻 Install PC / Desktop App (Windows &amp; Mac)</button>
-          <button onclick="navigator.clipboard?.writeText('${ANDROID_PLAY_URL}').then(()=>showToast('Public download link copied!'))">📋 Copy Public Download Link</button>
+          <a class="btn btn-green" style="text-align:center;text-decoration:none;" href="${ANDROID_PLAY_URL}" target="_blank" rel="noopener">📱 1-Click Android Download (Google Play)</a>
+          <button class="btn-primary" onclick="closeModal();openIosInstallGuide();">🍎 1-Click iPhone / iPad Install (iOS)</button>
+          <button onclick="closeModal();document.getElementById('install-pc-btn').click();">💻 Install PC / Mac Desktop App</button>
+          <button onclick="navigator.clipboard?.writeText('${UNIVERSAL_DOWNLOAD_URL}').then(()=>showToast('Universal Android & iOS link copied!'))">📋 Copy 1-Click Android &amp; iOS Link</button>
         </div>
         <div style="margin-top:14px;text-align:right;">
           <button onclick="closeModal()">Close</button>
@@ -1404,10 +2082,18 @@
 
     window.openExpenseModal = () => {
       openModal(`
-        <h2 style="margin-top:0;">Log Operating Expense</h2>
+        <h2 style="margin-top:0;">Log Operating Expense (with Vendor Details)</h2>
         <div style="display:flex;flex-direction:column;gap:8px;">
-          <input id="e-title" placeholder="Expense Title (e.g. Oak Charcoal, Mutton)" />
+          <input id="e-title" placeholder="Expense Title (e.g. Oak Charcoal, Mutton 15kg)" />
           <input id="e-amt" type="number" placeholder="Amount (PKR)" />
+          <input id="e-vendor" placeholder="Vendor / Supplier Name" />
+          <input id="e-vphone" placeholder="Vendor Phone" />
+          <input id="e-inv" placeholder="Invoice / Bill #" />
+          <select id="e-pay">
+            <option value="PAID">Paid</option>
+            <option value="CREDIT">Vendor Credit (Due)</option>
+            <option value="PARTIAL">Partially Paid</option>
+          </select>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
           <button onclick="closeModal()">Cancel</button>
@@ -1419,12 +2105,478 @@
     window.saveExpenseFromModal = () => {
       const title = document.getElementById('e-title').value.trim();
       const amountPkr = parseInt(document.getElementById('e-amt').value, 10) || 0;
+      const vendorName = (document.getElementById('e-vendor')?.value || '').trim();
+      const vendorPhone = (document.getElementById('e-vphone')?.value || '').trim();
+      const invoiceNumber = (document.getElementById('e-inv')?.value || '').trim();
+      const paymentStatus = document.getElementById('e-pay')?.value || 'PAID';
       if (title.length < 2 || amountPkr <= 0) { showToast('Enter valid expense title and PKR amount.'); return; }
-      state.expenses.unshift({ id: 'exp_' + Date.now(), title, amountPkr, createdAt: Date.now() });
+      state.expenses.unshift({
+        id: 'exp_' + Date.now(),
+        title,
+        amountPkr,
+        vendorName,
+        vendorPhone,
+        invoiceNumber,
+        paymentStatus,
+        dateKey: todayKey(),
+        createdAt: Date.now()
+      });
       saveAll();
       closeModal();
-      showToast('Expense logged.');
+      showToast('Vendor expense logged (included in Daily & Monthly reports).');
       render();
+    };
+
+    window.markExpensePaid = (id) => {
+      const exp = state.expenses.find(e => e.id === id);
+      if (exp) { exp.paymentStatus = 'PAID'; saveAll(); showToast('Marked vendor bill PAID.'); render(); }
+    };
+
+    window.saveTaxAndChargesSettings = () => {
+      state.config.taxLabel = (document.getElementById('cfg-tax-label')?.value || 'GST').trim().slice(0, 24) || 'GST';
+      state.config.dineInTaxEnabled = Boolean(document.getElementById('cfg-dinein-tax-en')?.checked);
+      state.config.dineInTaxPercent = Math.max(0, Math.min(50, Math.floor(Number(document.getElementById('cfg-dinein-tax-pct')?.value || 0))));
+      state.config.dineInServiceChargeEnabled = Boolean(document.getElementById('cfg-dinein-srv-en')?.checked);
+      state.config.serviceChargePercent = Math.max(0, Math.min(30, Math.floor(Number(document.getElementById('cfg-dinein-srv-pct')?.value || 0))));
+      state.config.deliveryFeeEnabled = Boolean(document.getElementById('cfg-deliv-en')?.checked);
+      state.config.deliveryFeePkr = Math.max(0, Math.min(5000, Math.floor(Number(document.getElementById('cfg-deliv-fee')?.value || 0))));
+      state.config.freeDeliveryThresholdPkr = Math.max(0, Math.min(50000, Math.floor(Number(document.getElementById('cfg-deliv-free')?.value || 0))));
+      state.config.deliveryTaxEnabled = Boolean(document.getElementById('cfg-deliv-tax-en')?.checked);
+      state.config.deliveryTaxPercent = Math.max(0, Math.min(50, Math.floor(Number(document.getElementById('cfg-deliv-tax-pct')?.value || 0))));
+      state.config.takeawayTaxEnabled = Boolean(document.getElementById('cfg-takeaway-tax-en')?.checked);
+      state.config.takeawayTaxPercent = Math.max(0, Math.min(50, Math.floor(Number(document.getElementById('cfg-takeaway-tax-pct')?.value || 0))));
+      saveAll();
+      showToast('Tax, Service & Delivery Charges saved!');
+      render();
+    };
+
+    window.saveAdminControlSettings = () => {
+      state.config.storeOpen = Boolean(document.getElementById('cfg-open')?.checked);
+      state.config.storeNoticeBanner = (document.getElementById('cfg-banner')?.value || '').trim();
+      state.config.loyaltyEnabled = Boolean(document.getElementById('cfg-loy-en')?.checked);
+      state.config.loyaltyEarnPer100 = Math.max(0, Number(document.getElementById('cfg-loy-earn')?.value || 0));
+      state.config.loyaltyPointValuePkr = Math.max(1, Number(document.getElementById('cfg-loy-val')?.value || 5));
+      state.config.globalDiscountPercent = Math.max(0, Math.min(80, Number(document.getElementById('cfg-gdisc-pct')?.value || 0)));
+      state.config.globalDiscountEnabled = state.config.globalDiscountPercent > 0;
+      state.config.promoCode = (document.getElementById('cfg-promo')?.value || '').trim().toUpperCase();
+      state.config.promoDiscountPercent = Math.max(0, Math.min(80, Number(document.getElementById('cfg-promo-pct')?.value || 0)));
+      saveAll();
+      showToast('App Control, Loyalty & Discount settings saved!');
+      render();
+    };
+
+    window.fillFourVarietiesAll = () => {
+      let updated = 0;
+      state.menu.forEach(d => {
+        if (!Array.isArray(d.varieties) || d.varieties.length < 4) {
+          const base = d.varieties?.[0]?.price || 950;
+          const labels = d.category === 'BEVERAGES' ? ['Regular','Large','Pitcher','Family Pack']
+            : d.category === 'NAAN_SIDES' ? ['Single','Double','Family Basket','Special']
+            : ['Quarter / Small','Half / Medium','Full / Regular','Family / Special'];
+          const mults = [0.7, 1.0, 1.75, 2.5];
+          d.varieties = labels.map((l, i) => d.varieties?.[i] || { label: l, price: Math.max(50, Math.round(base * mults[i] / 10) * 10) });
+          updated++;
+        }
+      });
+      saveAll();
+      showToast(updated ? `Filled 4 varieties on ${updated} dish(es)!` : 'All dishes already have 4 varieties!');
+      render();
+    };
+
+    window.openRenumberHallModal = () => {
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">Renumber Hall Tables</h2>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <select id="rn-zone">
+            ${Object.entries(ZONES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+          </select>
+          <input id="rn-prefix" placeholder="Prefix (e.g. Hall T-, VIP Cabin )" value="Hall T-" />
+          <input id="rn-start" type="number" placeholder="Start Number" value="1" />
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          <button onclick="closeModal()">Cancel</button>
+          <button class="btn-primary" onclick="applyRenumberHall()">Renumber Hall</button>
+        </div>
+      `);
+    };
+
+    window.applyRenumberHall = () => {
+      const zone = document.getElementById('rn-zone').value;
+      const prefix = (document.getElementById('rn-prefix').value || 'Table ').trim();
+      let num = Math.max(1, parseInt(document.getElementById('rn-start').value, 10) || 1);
+      let count = 0;
+      state.tables.forEach(t => {
+        if (t.zone === zone) { t.label = `${prefix} ${num++}`; count++; }
+      });
+      saveAll();
+      closeModal();
+      showToast(`Renumbered ${count} table(s) in ${ZONES[zone] || zone}!`);
+      render();
+    };
+
+    window.setStaffDefaultShift = (id, shift) => {
+      const s = state.staff.find(x => x.id === id);
+      if (s) { s.shift = shift; saveAll(); }
+    };
+
+    window.markDuty = (staffDocId, action) => {
+      const s = state.staff.find(x => x.id === staffDocId);
+      if (!s) return;
+      const dk = state.dutySelectedDate;
+      let rec = state.dutyLogs.find(l => l.staffId === s.staffId && l.dateKey === dk);
+      if (!rec) {
+        rec = { id: `duty_${s.staffId}_${dk}`, staffId: s.staffId, staffName: s.fullName, dateKey: dk, shiftType: s.shift || 'FULL_DAY', status: 'PRESENT', clockIn: '', clockOut: '' };
+        state.dutyLogs.push(rec);
+      }
+      rec.shiftType = s.shift || rec.shiftType;
+      if (action === 'IN') { rec.status = 'PRESENT'; rec.clockIn = rec.clockIn || nowHHmm(); }
+      else if (action === 'OUT') { rec.status = 'PRESENT'; rec.clockIn = rec.clockIn || nowHHmm(); rec.clockOut = nowHHmm(); }
+      else if (action === 'ABSENT') { rec.status = 'ABSENT'; rec.clockIn = ''; rec.clockOut = ''; }
+      else if (action === 'DAY_OFF') { rec.status = 'DAY_OFF'; rec.clockIn = ''; rec.clockOut = ''; }
+      saveAll();
+      showToast(`${s.fullName}: ${rec.status} (${dk})`);
+      render();
+    };
+
+    window.printFinancialReportOffline = (period) => {
+      const key = period === 'DAILY' ? todayKey() : todayKey().slice(0, 7);
+      const ords = state.orders.filter(o => o.status === 'DELIVERED' && new Date(o.createdAt).toISOString().startsWith(key));
+      const exps = state.expenses.filter(e => (e.dateKey || todayKey()).startsWith(key));
+      const sales = ords.reduce((s, o) => s + o.totalPkr, 0);
+      const expSum = exps.reduce((s, e) => s + e.amountPkr, 0);
+      const creditDue = exps.filter(e => e.paymentStatus === 'CREDIT' || e.paymentStatus === 'PARTIAL').reduce((s, e) => s + e.amountPkr, 0);
+      const expRows = exps.map(e => `<tr><td>${escapeHtml(e.dateKey || key)}</td><td>${escapeHtml(e.title)}</td><td>${escapeHtml(e.vendorName || '-')} ${escapeHtml(e.vendorPhone || '')}</td><td>${escapeHtml(e.invoiceNumber || '-')}</td><td>${escapeHtml(e.paymentStatus || 'PAID')}</td><td style="text-align:right;">${fmtPkr(e.amountPkr)}</td></tr>`).join('');
+      printDocument(`
+        <h2 style="margin:0;">OAK &amp; SMOKE HASILPUR — ${period} FINANCIAL &amp; VENDOR REPORT (${key})</h2>
+        <p>Sales (${ords.length} delivered): <strong>${fmtPkr(sales)}</strong> | Expenses (${exps.length}): <strong>${fmtPkr(expSum)}</strong> | Net Profit: <strong>${fmtPkr(sales - expSum)}</strong> | Pending Vendor Credit: <strong>${fmtPkr(creditDue)}</strong></p>
+        <h3>Vendor &amp; Operating Expenses</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;" border="1" cellpadding="4">
+          <tr><th>Date</th><th>Title</th><th>Vendor &amp; Phone</th><th>Inv #</th><th>Status</th><th>PKR</th></tr>
+          ${expRows || '<tr><td colspan="6">No expenses recorded in this period.</td></tr>'}
+        </table>
+      `);
+    };
+
+    window.printDutySheetOffline = () => {
+      const [yr, mo] = state.dutyMonth.split('-').map(Number);
+      const daysInMonth = new Date(yr, mo, 0).getDate();
+      const map = {};
+      state.dutyLogs.filter(l => (l.dateKey || '').startsWith(state.dutyMonth)).forEach(l => { map[`${l.staffId}::${l.dateKey}`] = l; });
+      const rows = state.staff.map(s => {
+        let p = 0, a = 0, o = 0;
+        const cells = Array.from({length: daysInMonth}, (_, i) => {
+          const dk = `${state.dutyMonth}-${String(i+1).padStart(2,'0')}`;
+          const st = map[`${s.staffId}::${dk}`]?.status;
+          const code = st === 'PRESENT' ? (p++, 'P') : st === 'ABSENT' ? (a++, 'A') : st === 'DAY_OFF' ? (o++, 'O') : '-';
+          return `<td style="text-align:center;">${code}</td>`;
+        }).join('');
+        return `<tr><td>${escapeHtml(s.fullName)} (${escapeHtml(s.staffId)})</td>${cells}<td>${p}/${a}/${o}</td></tr>`;
+      }).join('');
+      printDocument(`
+        <h2 style="margin:0;">OAK &amp; SMOKE HASILPUR — 1-MONTH STAFF DUTY REGISTER (${state.dutyMonth})</h2>
+        <p style="font-size:11px;">Legend: P = Present | A = Absent | O = Day Off | - = Unmarked</p>
+        <table style="width:100%;border-collapse:collapse;font-size:10px;" border="1" cellpadding="2">
+          <tr><th>Staff</th>${Array.from({length: daysInMonth}, (_, i) => `<th>${i+1}</th>`).join('')}<th>P/A/O</th></tr>
+          ${rows}
+        </table>
+      `);
+    };
+
+    const staffKycDraftPhotos = { profile: '', front: '', back: '' };
+    window.handleStaffPhotoInput = (slot, inputEl) => {
+      const file = inputEl.files && inputEl.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 480;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          const b64 = dataUrl.split(',')[1] || '';
+          staffKycDraftPhotos[slot] = b64;
+          const prev = document.getElementById(`sk-prev-${slot}`);
+          if (prev) {
+            prev.innerHTML = `<img src="${dataUrl}" style="max-height:95px;border-radius:8px;border:1px solid var(--green);" /> <span style="color:var(--green);font-size:12px;">✓ Uploaded</span>`;
+          }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    window.openStaffKycModal = (staffDocId) => {
+      const s = staffDocId ? state.staff.find(x => x.id === staffDocId) : null;
+      staffKycDraftPhotos.profile = s?.profilePhotoBase64 || '';
+      staffKycDraftPhotos.front = s?.cnicFrontPhotoBase64 || '';
+      staffKycDraftPhotos.back = s?.cnicBackPhotoBase64 || '';
+      const reqStar = s ? '' : ' *';
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">${s ? 'Edit Staff / Rider &amp; CNIC' : 'Add Staff / Rider (CNIC &amp; Photos Required)'}</h2>
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:68vh;overflow-y:auto;padding-right:4px;">
+          <input id="sk-id" placeholder="Staff / Rider ID (e.g. OS-105 or RD-102)" value="${escapeHtml(s?.staffId || 'OS-' + String(state.staff.length + 101))}" />
+          <input id="sk-name" placeholder="Full Name *" value="${escapeHtml(s?.fullName || '')}" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <select id="sk-role">
+              ${['STAFF','MANAGER','RIDER'].map(r => `<option value="${r}" ${(s?.roleTier||'STAFF')===r?'selected':''}>${r}</option>`).join('')}
+            </select>
+            <select id="sk-shift">
+              ${['MORNING','EVENING','NIGHT','FULL_DAY','SPLIT'].map(sh => `<option value="${sh}" ${(s?.shift||'FULL_DAY')===sh?'selected':''}>${sh}</option>`).join('')}
+            </select>
+          </div>
+          <input id="sk-phone" placeholder="Mobile Number (e.g. 0300-1234567)" value="${escapeHtml(s?.phone || '')}" />
+          <input id="sk-cnic" placeholder="CNIC ID Number (13 digits: 31203-1234567-1) *" value="${escapeHtml(s?.cnicNumber || '')}" oninput="this.value=formatPakistaniCnic(this.value)" />
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+            <select id="sk-cycle">
+              <option value="MONTHLY" ${(s?.salaryCycle||'MONTHLY')==='MONTHLY'?'selected':''}>Monthly Salary</option>
+              <option value="DAILY" ${s?.salaryCycle==='DAILY'?'selected':''}>Daily Wage</option>
+            </select>
+            <input id="sk-monthly" type="number" placeholder="Monthly PKR" value="${s?.monthlySalaryPkr || 35000}" />
+            <input id="sk-daily" type="number" placeholder="Daily PKR" value="${s?.dailyWagePkr || Math.round((s?.monthlySalaryPkr || 35000)/30)}" />
+          </div>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:8px;">
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Staff Profile Photo${reqStar}</label>
+            <input type="file" accept="image/*" capture="user" onchange="handleStaffPhotoInput('profile', this)" />
+            <div id="sk-prev-profile" style="margin-top:6px;">${staffKycDraftPhotos.profile ? `<img src="data:image/jpeg;base64,${staffKycDraftPhotos.profile}" style="max-height:95px;border-radius:8px;border:1px solid var(--green);" />` : '<span class="muted" style="font-size:12px;">No profile photo yet</span>'}</div>
+          </div>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:8px;">
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">CNIC Front Photo${reqStar}</label>
+            <input type="file" accept="image/*" capture="environment" onchange="handleStaffPhotoInput('front', this)" />
+            <div id="sk-prev-front" style="margin-top:6px;">${staffKycDraftPhotos.front ? `<img src="data:image/jpeg;base64,${staffKycDraftPhotos.front}" style="max-height:95px;border-radius:8px;border:1px solid var(--green);" />` : '<span class="muted" style="font-size:12px;">No CNIC front photo yet</span>'}</div>
+          </div>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:8px;">
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">CNIC Back Photo (Optional)</label>
+            <input type="file" accept="image/*" capture="environment" onchange="handleStaffPhotoInput('back', this)" />
+            <div id="sk-prev-back" style="margin-top:6px;">${staffKycDraftPhotos.back ? `<img src="data:image/jpeg;base64,${staffKycDraftPhotos.back}" style="max-height:95px;border-radius:8px;border:1px solid var(--green);" />` : '<span class="muted" style="font-size:12px;">Optional</span>'}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          <button onclick="closeModal()">Cancel</button>
+          <button class="btn-primary" onclick="saveStaffKycFromModal('${staffDocId || ''}')">Save Staff Member</button>
+        </div>
+      `);
+    };
+
+    window.saveStaffKycFromModal = (staffDocId) => {
+      const staffId = (document.getElementById('sk-id')?.value || '').trim().toUpperCase();
+      const fullName = (document.getElementById('sk-name')?.value || '').trim();
+      const roleTier = document.getElementById('sk-role')?.value || 'STAFF';
+      const shift = document.getElementById('sk-shift')?.value || 'FULL_DAY';
+      const phone = (document.getElementById('sk-phone')?.value || '').trim();
+      const cnicNumber = formatPakistaniCnic(document.getElementById('sk-cnic')?.value || '');
+      const salaryCycle = document.getElementById('sk-cycle')?.value || 'MONTHLY';
+      const monthlySalaryPkr = Math.max(0, parseInt(document.getElementById('sk-monthly')?.value, 10) || 0);
+      const dailyWagePkr = Math.max(0, parseInt(document.getElementById('sk-daily')?.value, 10) || 0);
+      const isNew = !staffDocId;
+      if (staffId.length < 2 || fullName.length < 2) { showToast('Enter valid Staff ID and Full Name.'); return; }
+      if (isNew && !isValidPakistaniCnic(cnicNumber)) { showToast('Valid 13-digit CNIC ID number is required (XXXXX-XXXXXXX-X).'); return; }
+      if (cnicNumber && !isValidPakistaniCnic(cnicNumber)) { showToast('CNIC must be 13 digits (XXXXX-XXXXXXX-X).'); return; }
+      if (isNew && !staffKycDraftPhotos.profile) { showToast('Staff Profile Photo is required.'); return; }
+      if (isNew && !staffKycDraftPhotos.front) { showToast('CNIC Front Photo is required.'); return; }
+
+      if (staffDocId) {
+        const idx = state.staff.findIndex(x => x.id === staffDocId);
+        if (idx >= 0) {
+          state.staff[idx] = {
+            ...state.staff[idx],
+            staffId, fullName, roleTier, shift, phone, cnicNumber, salaryCycle,
+            monthlySalaryPkr, dailyWagePkr,
+            profilePhotoBase64: staffKycDraftPhotos.profile,
+            cnicFrontPhotoBase64: staffKycDraftPhotos.front,
+            cnicBackPhotoBase64: staffKycDraftPhotos.back
+          };
+        }
+      } else {
+        state.staff.unshift({
+          id: 'stf_' + Date.now(),
+          staffId, fullName, roleTier, shift, phone, cnicNumber, salaryCycle,
+          monthlySalaryPkr, dailyWagePkr,
+          profilePhotoBase64: staffKycDraftPhotos.profile,
+          cnicFrontPhotoBase64: staffKycDraftPhotos.front,
+          cnicBackPhotoBase64: staffKycDraftPhotos.back
+        });
+      }
+      saveAll();
+      closeModal();
+      showToast(isNew ? `Added ${fullName} with CNIC & Photos!` : `Updated ${fullName}!`);
+      render();
+    };
+
+    window.openStaffCnicViewer = (staffDocId) => {
+      const s = state.staff.find(x => x.id === staffDocId);
+      if (!s) return;
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">🪪 ${escapeHtml(s.fullName)} — ID &amp; CNIC</h2>
+        <div style="display:flex;flex-direction:column;gap:10px;max-height:68vh;overflow-y:auto;">
+          <div class="ticket-line">
+            <div>
+              <strong>${escapeHtml(s.staffId)} · ${escapeHtml(s.roleTier)}</strong>
+              <div style="color:${s.cnicNumber?'var(--green)':'var(--red)'};font-weight:700;">CNIC: ${escapeHtml(s.cnicNumber || 'Not added yet')}</div>
+              ${s.phone ? `<div class="muted">Phone: ${escapeHtml(s.phone)}</div>` : ''}
+            </div>
+          </div>
+          <div>
+            <strong>Staff Profile Photo</strong><br/>
+            ${s.profilePhotoBase64 ? `<img src="data:image/jpeg;base64,${s.profilePhotoBase64}" style="width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-top:4px;" />` : '<span class="muted">Not uploaded</span>'}
+          </div>
+          <div>
+            <strong>CNIC Front Photo</strong><br/>
+            ${s.cnicFrontPhotoBase64 ? `<img src="data:image/jpeg;base64,${s.cnicFrontPhotoBase64}" style="width:100%;max-height:200px;object-fit:contain;border-radius:10px;margin-top:4px;background:#111;" />` : '<span class="muted">Not uploaded</span>'}
+          </div>
+          ${s.cnicBackPhotoBase64 ? `<div><strong>CNIC Back Photo</strong><br/><img src="data:image/jpeg;base64,${s.cnicBackPhotoBase64}" style="width:100%;max-height:200px;object-fit:contain;border-radius:10px;margin-top:4px;background:#111;" /></div>` : ''}
+        </div>
+        <div style="text-align:right;margin-top:12px;">
+          <button class="btn-primary" onclick="closeModal()">Close</button>
+        </div>
+      `);
+    };
+
+    window.openDisburseSalaryModal = (staffDocId, cycle, isAdvance) => {
+      const s = state.staff.find(x => x.id === staffDocId);
+      if (!s) return;
+      const periodKey = cycle === 'DAILY' ? state.salaryDate : state.salaryMonth;
+      const row = cycle === 'DAILY' ? computeDailyPayrollRow(s, periodKey) : computeMonthlyPayrollRow(s, periodKey);
+      const defaultGross = isAdvance ? Math.min(5000, row.balance || row.daily || 2000) : (row.balance > 0 ? row.balance : (cycle === 'DAILY' ? row.daily : row.monthly));
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">${isAdvance ? 'Give Salary Advance' : (cycle === 'DAILY' ? 'Pay Daily Wage' : 'Pay Monthly Salary')}</h2>
+        <div class="muted" style="margin-bottom:10px;">${escapeHtml(s.fullName)} (${escapeHtml(s.staffId)}) · Period: <strong>${escapeHtml(periodKey)}</strong> · Earned: ${fmtPkr(row.earned)} · Already Paid: ${fmtPkr(row.paid)}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <input id="sp-gross" type="number" placeholder="Base / Gross Pay (PKR)" value="${defaultGross}" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <input id="sp-bonus" type="number" placeholder="Bonus / OT (PKR)" value="0" />
+            <input id="sp-ded" type="number" placeholder="Deduction / Advance (PKR)" value="0" />
+          </div>
+          <select id="sp-method">
+            <option value="CASH">Cash</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="EASYPAISA">EasyPaisa</option>
+            <option value="JAZZCASH">JazzCash</option>
+          </select>
+          <input id="sp-notes" placeholder="Notes (e.g. Paid in cash at counter)" />
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+            <input id="sp-exp" type="checkbox" style="width:auto;" checked /> Auto-log payout to Operating Expenses Ledger
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          <button onclick="closeModal()">Cancel</button>
+          <button class="btn-green" onclick="confirmDisburseSalary('${s.id}','${cycle}','${periodKey}',${isAdvance?'true':'false'})">Confirm &amp; Pay</button>
+        </div>
+      `);
+    };
+
+    window.confirmDisburseSalary = (staffDocId, cycle, periodKey, isAdvance) => {
+      const s = state.staff.find(x => x.id === staffDocId);
+      if (!s) return;
+      const gross = Math.max(0, parseInt(document.getElementById('sp-gross')?.value, 10) || 0);
+      const bonus = Math.max(0, parseInt(document.getElementById('sp-bonus')?.value, 10) || 0);
+      const ded = Math.max(0, parseInt(document.getElementById('sp-ded')?.value, 10) || 0);
+      const method = document.getElementById('sp-method')?.value || 'CASH';
+      const notes = (document.getElementById('sp-notes')?.value || '').trim();
+      const logExpense = Boolean(document.getElementById('sp-exp')?.checked);
+      const net = Math.max(0, gross + bonus - ded);
+      if (net <= 0) { showToast('Net payable amount must be greater than Rs. 0.'); return; }
+      const payout = {
+        id: 'pay_' + Date.now(),
+        staffDocId: s.id,
+        staffId: s.staffId,
+        staffName: s.fullName,
+        roleTier: s.roleTier,
+        cnicNumber: s.cnicNumber || '',
+        salaryCycle: cycle,
+        periodKey,
+        grossEarnedPkr: gross,
+        bonusPkr: bonus,
+        deductionPkr: ded,
+        netPaidPkr: net,
+        paymentMethod: method,
+        status: isAdvance ? 'ADVANCE' : 'PAID',
+        notes,
+        createdAt: Date.now()
+      };
+      state.salaryPayouts.unshift(payout);
+      if (logExpense) {
+        state.expenses.unshift({
+          id: 'exp_sal_' + Date.now(),
+          title: `${cycle === 'DAILY' ? 'Daily Wage' : (isAdvance ? 'Salary Advance' : 'Monthly Salary')} — ${s.fullName} (${periodKey})`,
+          amountPkr: net,
+          vendorName: `${s.fullName} (${s.staffId})`,
+          vendorPhone: s.phone || '',
+          invoiceNumber: payout.id.slice(-8).toUpperCase(),
+          paymentStatus: 'PAID',
+          dateKey: todayKey(),
+          createdAt: Date.now()
+        });
+      }
+      saveAll();
+      closeModal();
+      showToast(`Paid ${fmtPkr(net)} to ${s.fullName} (${periodKey})!`);
+      render();
+      printSalarySlipOffline(payout.id);
+    };
+
+    window.deleteSalaryPayout = (id) => {
+      if (!confirm('Delete this salary payout record?')) return;
+      state.salaryPayouts = state.salaryPayouts.filter(p => p.id !== id);
+      saveAll();
+      showToast('Salary payout record deleted.');
+      render();
+    };
+
+    window.printSalarySlipOffline = (payoutId) => {
+      const p = state.salaryPayouts.find(x => x.id === payoutId);
+      if (!p) return;
+      printDocument(`
+        <h2 style="text-align:center;margin:0;">OAK &amp; SMOKE RESTAURANT HASILPUR</h2>
+        <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding:6px 0;margin-bottom:10px;">OFFICIAL ${escapeHtml(p.salaryCycle)} SALARY PAYSLIP</div>
+        <div><strong>Employee:</strong> ${escapeHtml(p.staffName)} (${escapeHtml(p.staffId)} · ${escapeHtml(p.roleTier)})</div>
+        ${p.cnicNumber ? `<div><strong>CNIC:</strong> ${escapeHtml(p.cnicNumber)}</div>` : ''}
+        <div><strong>Period:</strong> ${escapeHtml(p.periodKey)} · <strong>Status:</strong> ${escapeHtml(p.status)}</div>
+        <div><strong>Payment Method:</strong> ${escapeHtml(p.paymentMethod)} · <strong>Date:</strong> ${new Date(p.createdAt).toLocaleString()}</div>
+        <hr/>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <tr><td style="padding:4px 0;">Gross / Base Pay</td><td style="text-align:right;">${fmtPkr(p.grossEarnedPkr)}</td></tr>
+          <tr><td style="padding:4px 0;">Bonus / Overtime</td><td style="text-align:right;">+${fmtPkr(p.bonusPkr)}</td></tr>
+          <tr><td style="padding:4px 0;">Deductions / Advance</td><td style="text-align:right;">-${fmtPkr(p.deductionPkr)}</td></tr>
+          <tr style="border-top:2px solid #000;font-weight:bold;font-size:16px;"><td style="padding:6px 0;">NET PAID</td><td style="text-align:right;">${fmtPkr(p.netPaidPkr)}</td></tr>
+        </table>
+        ${p.notes ? `<div style="margin-top:8px;"><strong>Notes:</strong> ${escapeHtml(p.notes)}</div>` : ''}
+        <hr/>
+        <div style="display:flex;justify-content:space-between;margin-top:28px;font-size:12px;">
+          <span>Employee Signature: _______________</span>
+          <span>Manager / Owner: _______________</span>
+        </div>
+      `);
+    };
+
+    window.printMonthlyPayrollSheetOffline = () => {
+      const rows = state.staff.map(s => computeMonthlyPayrollRow(s, state.salaryMonth));
+      const trs = rows.map(r => `<tr><td>${escapeHtml(r.staff.fullName)} (${escapeHtml(r.staff.staffId)})</td><td>${escapeHtml(r.staff.cnicNumber||'-')}</td><td>${escapeHtml(r.cycle)}</td><td style="text-align:center;">${r.present+r.late}/${r.halfDay}/${r.absent}/${r.dayOff}</td><td style="text-align:right;">${fmtPkr(r.earned)}</td><td style="text-align:right;">${fmtPkr(r.paid)}</td><td style="text-align:right;">${fmtPkr(r.balance)}</td><td></td></tr>`).join('');
+      printDocument(`
+        <h2 style="margin:0;">OAK &amp; SMOKE HASILPUR — MONTHLY PAYROLL REGISTER (${escapeHtml(state.salaryMonth)})</h2>
+        <p style="font-size:12px;">Total Earned: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.earned,0))}</strong> | Paid: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.paid,0))}</strong> | Balance Due: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.balance,0))}</strong></p>
+        <table style="width:100%;border-collapse:collapse;font-size:11px;" border="1" cellpadding="4">
+          <tr><th>Staff</th><th>CNIC</th><th>Cycle</th><th>P/H/A/O</th><th>Earned</th><th>Paid</th><th>Balance</th><th>Sign</th></tr>
+          ${trs}
+        </table>
+      `);
+    };
+
+    window.printDailyWageSheetOffline = () => {
+      const rows = state.staff.map(s => computeDailyPayrollRow(s, state.salaryDate));
+      const trs = rows.map(r => `<tr><td>${escapeHtml(r.staff.fullName)} (${escapeHtml(r.staff.staffId)})</td><td>${escapeHtml(r.staff.cnicNumber||'-')}</td><td>${escapeHtml(r.status)}</td><td style="text-align:right;">${fmtPkr(r.daily)}</td><td style="text-align:right;">${fmtPkr(r.earned)}</td><td style="text-align:right;">${fmtPkr(r.paid)}</td><td style="text-align:right;">${fmtPkr(r.balance)}</td><td></td></tr>`).join('');
+      printDocument(`
+        <h2 style="margin:0;">OAK &amp; SMOKE HASILPUR — DAILY WAGE / DIHARI SHEET (${escapeHtml(state.salaryDate)})</h2>
+        <p style="font-size:12px;">Total Daily Earned: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.earned,0))}</strong> | Paid: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.paid,0))}</strong> | Balance Due: <strong>${fmtPkr(rows.reduce((a,r)=>a+r.balance,0))}</strong></p>
+        <table style="width:100%;border-collapse:collapse;font-size:11px;" border="1" cellpadding="4">
+          <tr><th>Staff</th><th>CNIC</th><th>Duty Status</th><th>Daily Rate</th><th>Earned</th><th>Paid</th><th>Balance</th><th>Sign</th></tr>
+          ${trs}
+        </table>
+      `);
     };
 
     window.exportCsvReport = () => {
@@ -1490,6 +2642,20 @@
         `);
       }
     });
+
+    const launchParams = new URLSearchParams(window.location.search);
+    if (launchParams.get('portal') === 'staff') {
+      state.portal = 'pos';
+      if (typeof render === 'function') render();
+      setTimeout(() => showToast('Staff & Rider Workspace opened via Public Link.'), 350);
+    }
+    if (launchParams.get('install') === 'ios') {
+      setTimeout(() => {
+        if (!window.navigator.standalone) {
+          window.openIosInstallGuide();
+        }
+      }, 450);
+    }
 
     // 3-Minute Continuous Incoming Order Sound Alarm Engine (Offline Web Audio API)
     const ALARM_DURATION_SEC = 180;
@@ -1790,9 +2956,94 @@
     window.addEventListener('online', updateNetworkBadge);
     window.addEventListener('offline', updateNetworkBadge);
 
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
+    (function initAutoStartupUpdate() {
+      const gate = document.getElementById('startup-update-gate');
+      const statusEl = document.getElementById('startup-update-status');
+      const subEl = document.getElementById('startup-update-sub');
+      let gateClosed = false;
+      const closeGate = () => {
+        if (gateClosed || !gate) return;
+        gateClosed = true;
+        gate.classList.add('hidden');
+        setTimeout(() => { gate.style.display = 'none'; }, 280);
+      };
+
+      // Offline or no Service Worker: enter app immediately for uninterrupted offline POS use
+      if (!navigator.onLine || !('serviceWorker' in navigator)) {
+        closeGate();
+        return;
+      }
+
+      // Fast 2-second safety timeout so slow networks never stall launch
+      let fallbackTimer = setTimeout(closeGate, 2000);
+      let swRefreshing = false;
+
+      const showUpdatingAndReload = () => {
+        clearTimeout(fallbackTimer);
+        if (gate) {
+          gate.style.display = 'flex';
+          gate.classList.remove('hidden');
+        }
+        if (statusEl) statusEl.textContent = 'Update found — updating automatically…';
+        if (subEl) subEl.textContent = 'Installing latest Oak & Smoke version & restarting now.';
+      };
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (swRefreshing) return;
+        swRefreshing = true;
+        showUpdatingAndReload();
+        window.location.reload();
+      });
+
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        const activateWorker = (worker) => {
+          if (!worker) return;
+          showUpdatingAndReload();
+          worker.postMessage({ type: 'SKIP_WAITING' });
+        };
+
+        if (reg.waiting) {
+          activateWorker(reg.waiting);
+        }
+
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          if (navigator.serviceWorker.controller) {
+            showUpdatingAndReload();
+          }
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              activateWorker(worker);
+            }
+          });
+        });
+
+        reg.update()
+          .then(() => {
+            if (!reg.installing && !reg.waiting) {
+              clearTimeout(fallbackTimer);
+              closeGate();
+            }
+          })
+          .catch(() => {
+            clearTimeout(fallbackTimer);
+            closeGate();
+          });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && navigator.onLine) {
+            reg.update().catch(() => {});
+          }
+        });
+        setInterval(() => {
+          if (navigator.onLine) reg.update().catch(() => {});
+        }, 5 * 60 * 1000);
+      }).catch(() => {
+        clearTimeout(fallbackTimer);
+        closeGate();
+      });
+    })();
 
     applyTableFromUrl();
     // On page load, ring for any unaccepted order placed in the last 3 minutes

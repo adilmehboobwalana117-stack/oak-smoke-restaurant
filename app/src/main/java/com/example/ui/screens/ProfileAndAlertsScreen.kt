@@ -88,19 +88,12 @@ fun ProfileAndAlertsScreen(
     }
     var phone by remember(profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
     var address by remember(profile?.deliveryAddress) { mutableStateOf(profile?.deliveryAddress.orEmpty()) }
-    var notifEnabled by remember(profile?.notificationsEnabled) { mutableStateOf(profile?.notificationsEnabled ?: true) }
 
     var showStaffUnlockDialog by remember { mutableStateOf(false) }
     var showOwnerInitDialog by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showScreenshotsGallery by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) viewModel.showMessage("Real-time Android alerts enabled!")
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -250,25 +243,20 @@ fun ProfileAndAlertsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Real-Time Alerts", style = MaterialTheme.typography.titleSmall)
+                            Text("Always-On Order & Ring Alerts", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Order updates, table confirmations & daily specials",
+                                text = "Mandatory real-time alerts stay active while open or minimized for Customers, Riders & Staff.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = notifEnabled,
-                            onCheckedChange = { checked ->
-                                notifEnabled = checked
-                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
+                        StatusPill(
+                            label = "ACTIVE",
+                            color = CorianderGreen
                         )
                     }
                     Button(
-                        onClick = { viewModel.saveOwnProfile(displayName, phone, address, notifEnabled) },
+                        onClick = { viewModel.saveOwnProfile(displayName, phone, address, true) },
                         enabled = !isBusy,
                         modifier = Modifier
                             .fillMaxWidth()

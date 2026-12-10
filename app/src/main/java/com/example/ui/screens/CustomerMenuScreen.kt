@@ -84,14 +84,23 @@ import com.example.R
 import com.example.data.CartLine
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
+import com.example.data.OrderBillingBreakdown
+import com.example.data.OrderType
+import com.example.data.RestaurantConfig
 import com.example.data.SpiceLevel
 import com.example.data.cartItemKey
+import com.example.data.computeOrderBilling
+import com.example.data.evaluateDeliveryAvailability
+import com.example.data.evaluateRestaurantOpenStatus
 import com.example.data.formatCoordinates
 import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCategoryDisplayLabel
 import com.example.services.CapturedLocation
 import com.example.services.LocationHelper
+import com.example.ui.components.AnimatedPrimaryButton
+import com.example.ui.components.CategoryPhotoThumb
+import com.example.ui.components.DishPhotoImage
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SelectOrScanTableSheet
@@ -238,6 +247,95 @@ fun CustomerMenuScreen(
                                 color = SmokedAmber
                             )
                         }
+                    }
+                }
+            }
+
+            // Live Restaurant Hours & COD Delivery Time Window Strip
+            item {
+                val openStatus = evaluateRestaurantOpenStatus(config)
+                val deliveryStatus = evaluateDeliveryAvailability(config)
+                SmokedCard(
+                    borderColor = if (deliveryStatus.allowed) CorianderGreen.copy(alpha = 0.55f) else TandoorCopper.copy(alpha = 0.7f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Restaurant Hours: ${openStatus.hoursLabel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            StatusPill(
+                                label = if (openStatus.openNow) "OPEN NOW" else "CLOSED",
+                                color = if (openStatus.openNow) CorianderGreen else CrimsonEmber
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "COD Delivery Time: ${deliveryStatus.windowLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (deliveryStatus.allowed) CorianderGreen else TandoorCopper
+                            )
+                            Text(
+                                text = if (deliveryStatus.allowed) "Ordering Open" else "Delivery Closed",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (deliveryStatus.allowed) CorianderGreen else CrimsonEmber
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Owner App Control: Store Closed or Notice Banner
+            if (config?.storeOpen == false) {
+                item {
+                    SmokedCard(borderColor = CrimsonEmber) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Restaurant Currently Closed",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CrimsonEmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = config?.storeNoticeBanner?.ifBlank { "Online ordering is temporarily paused by management. Browse the menu anytime." }
+                                    ?: "Online ordering is temporarily paused by management.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else if (!config?.storeNoticeBanner.isNullOrBlank()) {
+                item {
+                    SmokedCard(borderColor = SmokedAmber) {
+                        Text(
+                            text = config!!.storeNoticeBanner,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SmokedAmber,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
             }
@@ -410,12 +508,17 @@ fun CustomerMenuScreen(
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val categoryPhotoByCode = menuCategories.associate { it.code to it.photoBase64 }
                     val chips = listOf("ALL" to "All Menu", "SPECIALS" to "Daily Specials") +
                         menuCategories.map { it.code to it.displayLabel }
                     items(chips) { (key, label) ->
+                        val catPhoto = categoryPhotoByCode[key].orEmpty()
                         FilterChip(
                             selected = selectedFilter == key,
                             onClick = { selectedFilter = key },
+                            leadingIcon = if (catPhoto.isNotBlank()) {
+                                { CategoryPhotoThumb(catPhoto, label, size = 22.dp) }
+                            } else null,
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = SmokedAmber,
@@ -529,14 +632,16 @@ fun CustomerMenuScreen(
                             )
                         }
                     }
-                    Button(
+                    AnimatedPrimaryButton(
                         onClick = { showCheckoutSheet = true },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CharcoalDeep,
                             contentColor = barColor
                         ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("open_cod_checkout_btn")
+                        pulse = true,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_cod_checkout_btn")
                     ) {
                         Text(if (isTableMode) "Order to Table" else "Checkout COD")
                     }
@@ -557,22 +662,30 @@ fun CustomerMenuScreen(
                 defaultPhone = profile?.phone.orEmpty(),
                 defaultAddress = profile?.deliveryAddress.orEmpty(),
                 availablePoints = profile?.loyaltyPoints ?: 0L,
-                pointValuePkr = config?.loyaltyPointValuePkr ?: 5L,
+                config = config,
                 isBusy = isBusy,
                 onOpenTablePicker = { showTableSelectorSheet = true },
-                onPlaceTableOrder = { tableLabel, name, phone, redeemPts, notes ->
+                onPlaceTableOrder = { tableLabel, name, phone, redeemPts, extraDisc, discLbl, promo, billing, notes ->
                     viewModel.placeCustomerTableOrder(
                         tableLabel = tableLabel,
                         customerName = name,
                         customerPhone = phone,
                         redeemPoints = redeemPts,
+                        extraDiscountPkr = extraDisc,
+                        discountLabel = discLbl,
+                        promoCode = promo,
+                        serviceChargePercent = billing.serviceChargePercent,
+                        serviceChargePkr = billing.serviceChargePkr,
+                        taxLabel = billing.taxLabel,
+                        taxPercent = billing.taxPercent,
+                        taxPkr = billing.taxPkr,
                         notes = notes
                     ) {
                         showCheckoutSheet = false
                         onNavigateToOrders()
                     }
                 },
-                onPlaceOrder = { name, phone, address, loc, redeemPts, notes ->
+                onPlaceOrder = { name, phone, address, loc, redeemPts, extraDisc, discLbl, promo, billing, notes ->
                     viewModel.placeCodOrder(
                         customerName = name,
                         customerPhone = phone,
@@ -582,6 +695,15 @@ fun CustomerMenuScreen(
                         locationLabel = loc.label,
                         hasLocation = true,
                         redeemPoints = redeemPts,
+                        extraDiscountPkr = extraDisc,
+                        discountLabel = discLbl,
+                        promoCode = promo,
+                        deliveryFeePkr = billing.deliveryFeePkr,
+                        serviceChargePercent = billing.serviceChargePercent,
+                        serviceChargePkr = billing.serviceChargePkr,
+                        taxLabel = billing.taxLabel,
+                        taxPercent = billing.taxPercent,
+                        taxPkr = billing.taxPkr,
                         notes = notes
                     ) {
                         showCheckoutSheet = false
@@ -618,8 +740,9 @@ private fun DailySpecialCard(
                 .fillMaxWidth()
                 .height(115.dp)
         ) {
-            Image(
-                painter = painterResource(id = resolveDishDrawable(dish.imageKey)),
+            DishPhotoImage(
+                photoBase64 = dish.photoBase64,
+                fallbackImageKey = dish.imageKey,
                 contentDescription = dish.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -670,13 +793,13 @@ private fun DailySpecialCard(
                     style = MonoPriceStyle,
                     color = SmokedAmber
                 )
-                Button(
+                AnimatedPrimaryButton(
                     onClick = onAdd,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep)
                 ) {
-                    Text(if (qty > 0) "In Cart ($qty)" else "+ Add")
+                    Text(if (qty > 0) "In Cart ($qty)" else "+ Add", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -710,8 +833,9 @@ private fun MenuDishCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    painter = painterResource(id = resolveDishDrawable(dish.imageKey)),
+                DishPhotoImage(
+                    photoBase64 = dish.photoBase64,
+                    fallbackImageKey = dish.imageKey,
                     contentDescription = dish.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -768,7 +892,7 @@ private fun MenuDishCard(
                         if (!dish.available) {
                             StatusPill(label = "Sold Out", color = MaterialTheme.colorScheme.error)
                         } else if (quantity == 0) {
-                            Button(
+                            AnimatedPrimaryButton(
                                 onClick = { onIncrementKey(activeKey) },
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -780,7 +904,7 @@ private fun MenuDishCard(
                             ) {
                                 Icon(Icons.Filled.Add, contentDescription = "Add ${dish.name}", modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add")
+                                Text("Add", fontWeight = FontWeight.Bold)
                             }
                         } else {
                             Row(
@@ -847,20 +971,45 @@ private fun CodCheckoutSheetContent(
     defaultPhone: String,
     defaultAddress: String,
     availablePoints: Long,
-    pointValuePkr: Long,
+    config: RestaurantConfig?,
     isBusy: Boolean,
     onOpenTablePicker: () -> Unit,
-    onPlaceTableOrder: (tableLabel: String, name: String, phone: String, redeemPts: Long, notes: String) -> Unit,
-    onPlaceOrder: (name: String, phone: String, address: String, location: CapturedLocation, redeemPts: Long, notes: String) -> Unit
+    onPlaceTableOrder: (tableLabel: String, name: String, phone: String, redeemPts: Long, extraDiscPkr: Long, discLabel: String, promoCode: String, billing: OrderBillingBreakdown, notes: String) -> Unit,
+    onPlaceOrder: (name: String, phone: String, address: String, location: CapturedLocation, redeemPts: Long, extraDiscPkr: Long, discLabel: String, promoCode: String, billing: OrderBillingBreakdown, notes: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isTableDineIn by remember(activeTableLabel) { mutableStateOf(activeTableLabel != null) }
+    val storeOpen = config?.storeOpen ?: true
+    val codEnabled = config?.codDeliveryEnabled ?: true
+    val tableQrEnabled = config?.tableQrOrderingEnabled ?: true
+    val loyaltyEnabled = config?.loyaltyEnabled ?: true
+    val pointValuePkr = (config?.loyaltyPointValuePkr ?: 5L).coerceAtLeast(1L)
+    val maxRedeemPct = (config?.maxLoyaltyRedeemPercent ?: 50L).coerceIn(5L, 100L)
+    val minOrderPkr = (config?.minOrderPkr ?: 0L).coerceAtLeast(0L)
+    val globalDiscEnabled = config?.globalDiscountEnabled ?: false
+    val globalDiscPct = (config?.globalDiscountPercent ?: 0L).coerceIn(0L, 80L)
+    val globalDiscLabel = config?.globalDiscountLabel?.ifBlank { "Special Offer" } ?: "Special Offer"
+    val configuredPromo = config?.promoCode?.trim().orEmpty()
+    val configuredPromoPct = (config?.promoDiscountPercent ?: 0L).coerceIn(0L, 80L)
+    val configuredPromoMin = (config?.promoMinOrderPkr ?: 0L).coerceAtLeast(0L)
+
+    var isTableDineIn by remember(activeTableLabel, codEnabled, tableQrEnabled) {
+        mutableStateOf(
+            when {
+                activeTableLabel != null && tableQrEnabled -> true
+                !codEnabled && tableQrEnabled -> true
+                else -> false
+            }
+        )
+    }
     var name by remember { mutableStateOf(defaultName) }
     var phone by remember { mutableStateOf(defaultPhone) }
     var address by remember { mutableStateOf(defaultAddress) }
     var notes by remember { mutableStateOf("") }
+    var promoInput by remember { mutableStateOf("") }
+    var appliedPromo by remember { mutableStateOf(false) }
+    var promoFeedback by remember { mutableStateOf<String?>(null) }
     var redeemSlider by remember { mutableFloatStateOf(0f) }
 
     var capturedLocation by remember { mutableStateOf<CapturedLocation?>(null) }
@@ -898,10 +1047,30 @@ private fun CodCheckoutSheetContent(
     }
 
     val subtotal = cartLines.sumOf { it.unitPricePkr * it.quantity }
-    val maxRedeemable = minOf(availablePoints, if (pointValuePkr > 0L) subtotal / pointValuePkr else 0L)
+    val globalDiscountPkr = if (globalDiscEnabled && globalDiscPct > 0L) (subtotal * globalDiscPct) / 100L else 0L
+    val promoDiscountPkr = if (appliedPromo && configuredPromo.isNotBlank() && configuredPromoPct > 0L && subtotal >= configuredPromoMin) {
+        (subtotal * configuredPromoPct) / 100L
+    } else 0L
+    val extraDiscountPkr = (globalDiscountPkr + promoDiscountPkr).coerceAtMost(subtotal)
+    val extraDiscountLabel = buildList {
+        if (globalDiscountPkr > 0L) add("$globalDiscLabel ($globalDiscPct%)")
+        if (promoDiscountPkr > 0L) add("Promo $configuredPromo ($configuredPromoPct%)")
+    }.joinToString(" + ")
+
+    val maxRedeemablePkr = ((subtotal - extraDiscountPkr).coerceAtLeast(0L) * maxRedeemPct) / 100L
+    val maxRedeemable = if (loyaltyEnabled && pointValuePkr > 0L) {
+        minOf(availablePoints, maxRedeemablePkr / pointValuePkr)
+    } else 0L
     val redeemedPoints = redeemSlider.roundToLong().coerceIn(0L, maxRedeemable)
-    val discountPkr = (redeemedPoints * pointValuePkr).coerceAtMost(subtotal)
-    val totalPkr = (subtotal - discountPkr).coerceAtLeast(0L)
+    val loyaltyDiscountPkr = (redeemedPoints * pointValuePkr).coerceAtMost((subtotal - extraDiscountPkr).coerceAtLeast(0L))
+    val billing = computeOrderBilling(
+        subtotalPkr = subtotal,
+        discountPkr = extraDiscountPkr + loyaltyDiscountPkr,
+        orderType = if (isTableDineIn) OrderType.DINE_IN else OrderType.COD_DELIVERY,
+        config = config
+    )
+    val totalPkr = billing.totalPkr
+    val meetsMinOrder = minOrderPkr == 0L || subtotal >= minOrderPkr
 
     Column(
         modifier = Modifier
@@ -1184,6 +1353,53 @@ private fun CodCheckoutSheetContent(
             modifier = Modifier.fillMaxWidth()
         )
 
+        if (configuredPromo.isNotBlank() && configuredPromoPct > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = promoInput,
+                    onValueChange = { promoInput = it.uppercase().take(20); promoFeedback = null },
+                    label = { Text("Promo Code (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("checkout_promo_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        when {
+                            !promoInput.trim().equals(configuredPromo, ignoreCase = true) -> {
+                                appliedPromo = false
+                                promoFeedback = "Invalid promo code."
+                            }
+                            subtotal < configuredPromoMin -> {
+                                appliedPromo = false
+                                promoFeedback = "Minimum order ${formatPkr(configuredPromoMin)} required for $configuredPromo."
+                            }
+                            else -> {
+                                appliedPromo = true
+                                promoFeedback = "Applied $configuredPromo ($configuredPromoPct% OFF)!"
+                            }
+                        }
+                    },
+                    border = BorderStroke(1.dp, CorianderGreen),
+                    modifier = Modifier.testTag("checkout_apply_promo_btn")
+                ) {
+                    Text(if (appliedPromo) "Applied" else "Apply", color = CorianderGreen)
+                }
+            }
+            if (promoFeedback != null) {
+                Text(
+                    text = promoFeedback!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (appliedPromo) CorianderGreen else CrimsonEmber
+                )
+            }
+        }
+
         if (maxRedeemable > 0L) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
@@ -1196,12 +1412,12 @@ private fun CodCheckoutSheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Redeem Loyalty Points ($availablePoints avail.)",
+                            text = "Redeem Loyalty Points ($availablePoints avail., max $maxRedeemPct%)",
                             style = MaterialTheme.typography.titleSmall,
                             color = SmokedAmber
                         )
                         Text(
-                            text = "-${formatPkr(discountPkr)}",
+                            text = "-${formatPkr(loyaltyDiscountPkr)}",
                             style = MonoPriceStyle,
                             color = CorianderGreen
                         )
@@ -1230,13 +1446,57 @@ private fun CodCheckoutSheetContent(
             Text("Subtotal", style = MaterialTheme.typography.bodyMedium)
             Text(formatPkr(subtotal), style = MonoPriceStyle)
         }
-        if (discountPkr > 0L) {
+        if (extraDiscountPkr > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(extraDiscountLabel.ifBlank { "Discount" }, style = MaterialTheme.typography.bodyMedium, color = CorianderGreen)
+                Text("-${formatPkr(extraDiscountPkr)}", style = MonoPriceStyle, color = CorianderGreen)
+            }
+        }
+        if (loyaltyDiscountPkr > 0L) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Loyalty Discount", style = MaterialTheme.typography.bodyMedium, color = CorianderGreen)
-                Text("-${formatPkr(discountPkr)}", style = MonoPriceStyle, color = CorianderGreen)
+                Text("-${formatPkr(loyaltyDiscountPkr)}", style = MonoPriceStyle, color = CorianderGreen)
+            }
+        }
+        if (billing.deliveryFeePkr > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Delivery Charges", style = MaterialTheme.typography.bodyMedium)
+                Text("+${formatPkr(billing.deliveryFeePkr)}", style = MonoPriceStyle)
+            }
+        } else if (!isTableDineIn && config?.deliveryFeeEnabled == true && (config.deliveryFeePkr > 0L) && (config.freeDeliveryThresholdPkr > 0L)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Delivery Charges (Free over ${formatPkr(config.freeDeliveryThresholdPkr)})", style = MaterialTheme.typography.bodySmall, color = CorianderGreen)
+                Text("FREE", style = MaterialTheme.typography.labelMedium, color = CorianderGreen, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (billing.serviceChargePkr > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Service Charges (${billing.serviceChargePercent}%)", style = MaterialTheme.typography.bodyMedium)
+                Text("+${formatPkr(billing.serviceChargePkr)}", style = MonoPriceStyle)
+            }
+        }
+        if (billing.taxPkr > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("${billing.taxLabel.ifBlank { "Tax" }} (${billing.taxPercent}%)", style = MaterialTheme.typography.bodyMedium)
+                Text("+${formatPkr(billing.taxPkr)}", style = MonoPriceStyle)
             }
         }
         Row(
@@ -1258,17 +1518,51 @@ private fun CodCheckoutSheetContent(
             Text(formatPkr(totalPkr), style = MonoPriceStyle, color = if (isTableDineIn) CorianderGreen else SmokedAmber)
         }
 
+        val deliveryWindow = evaluateDeliveryAvailability(config)
+
+        if (!storeOpen) {
+            Text(
+                text = "Restaurant is currently closed for new orders.",
+                style = MaterialTheme.typography.bodySmall,
+                color = CrimsonEmber
+            )
+        } else if (!isTableDineIn && !deliveryWindow.allowed) {
+            Text(
+                text = deliveryWindow.reason,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = CrimsonEmber
+            )
+        } else if (!meetsMinOrder) {
+            Text(
+                text = "Minimum order amount is ${formatPkr(minOrderPkr)}. Add ${formatPkr(minOrderPkr - subtotal)} more.",
+                style = MaterialTheme.typography.bodySmall,
+                color = CrimsonEmber
+            )
+        }
+
         if (isTableDineIn) {
-            Button(
+            AnimatedPrimaryButton(
                 onClick = {
                     val tbl = activeTableLabel
                     if (tbl.isNullOrBlank()) {
                         onOpenTablePicker()
                     } else {
-                        onPlaceTableOrder(tbl, name, phone, redeemedPoints, notes)
+                        onPlaceTableOrder(
+                            tbl,
+                            name,
+                            phone,
+                            redeemedPoints,
+                            extraDiscountPkr,
+                            extraDiscountLabel,
+                            if (appliedPromo) configuredPromo else "",
+                            billing,
+                            notes
+                        )
                     }
                 },
-                enabled = !isBusy,
+                enabled = !isBusy && storeOpen && tableQrEnabled && meetsMinOrder,
+                pulse = !isBusy && storeOpen && tableQrEnabled && meetsMinOrder && !activeTableLabel.isNullOrBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -1278,6 +1572,8 @@ private fun CodCheckoutSheetContent(
             ) {
                 if (isBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = CharcoalDeep, strokeWidth = 2.dp)
+                } else if (!tableQrEnabled) {
+                    Text("Table QR Ordering Temporarily Paused", fontWeight = FontWeight.Bold)
                 } else if (activeTableLabel.isNullOrBlank()) {
                     Text("Select Your Table (1–25) to Order", fontWeight = FontWeight.Bold)
                 } else {
@@ -1285,13 +1581,26 @@ private fun CodCheckoutSheetContent(
                 }
             }
         } else {
-            Button(
+            val canPlaceCod = !isBusy && storeOpen && codEnabled && deliveryWindow.allowed && meetsMinOrder && !isFetchingLocation && capturedLocation != null && phone.trim().length >= 7 && address.trim().length >= 4
+            AnimatedPrimaryButton(
                 onClick = {
                     capturedLocation?.let { loc ->
-                        onPlaceOrder(name, phone, address, loc, redeemedPoints, notes)
+                        onPlaceOrder(
+                            name,
+                            phone,
+                            address,
+                            loc,
+                            redeemedPoints,
+                            extraDiscountPkr,
+                            extraDiscountLabel,
+                            if (appliedPromo) configuredPromo else "",
+                            billing,
+                            notes
+                        )
                     }
                 },
-                enabled = !isBusy && !isFetchingLocation && capturedLocation != null && phone.trim().length >= 7 && address.trim().length >= 4,
+                enabled = canPlaceCod,
+                pulse = canPlaceCod,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -1301,6 +1610,10 @@ private fun CodCheckoutSheetContent(
             ) {
                 if (isBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = CharcoalDeep, strokeWidth = 2.dp)
+                } else if (!codEnabled) {
+                    Text("COD Delivery Temporarily Paused", fontWeight = FontWeight.Bold)
+                } else if (!deliveryWindow.allowed) {
+                    Text("Delivery Hours: ${deliveryWindow.windowLabel}", fontWeight = FontWeight.Bold)
                 } else if (capturedLocation == null) {
                     Text("Attach Current Location to Place Order", fontWeight = FontWeight.Bold)
                 } else {
