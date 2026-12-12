@@ -56,6 +56,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.OrderChannel
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
@@ -69,7 +73,11 @@ import com.example.data.formatTimestampShort
 import com.example.data.isValidPakistaniCnic
 import com.example.services.LocationHelper
 import com.example.services.OrderPrintService
+import com.example.ui.components.AnimatedPrimaryButton
+import com.example.ui.components.CallWhatsAppOrderDialog
+import com.example.ui.components.EditOrderLocationContactDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.OrderChannelBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SmokedCard
 import com.example.ui.components.StaffIdCardViewerDialog
@@ -89,11 +97,17 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
     val riders by viewModel.allRiders.collectAsStateWithLifecycle()
     val allOrders by viewModel.allOrders.collectAsStateWithLifecycle()
     val effectiveRole by viewModel.effectiveRole.collectAsStateWithLifecycle()
+    val menuItems by viewModel.menuItems.collectAsStateWithLifecycle()
+    val menuCategories by viewModel.menuCategories.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var showCreateRider by remember { mutableStateOf(false) }
     var editingRider by remember { mutableStateOf<StaffMember?>(null) }
     var viewingCnicRider by remember { mutableStateOf<StaffMember?>(null) }
     var assigningOrder by remember { mutableStateOf<OrderRecord?>(null) }
+    var showCreateCallWhatsAppOrder by remember { mutableStateOf(false) }
+    var editingOrderLocation by remember { mutableStateOf<OrderRecord?>(null) }
 
     val activeCodOrders = remember(allOrders) {
         allOrders.filter {
@@ -238,7 +252,19 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
             Spacer(Modifier.height(4.dp))
             SectionHeader(
                 title = "Live COD Dispatch & Customer GPS",
-                subtitle = "${activeCodOrders.size} active delivery orders · Mark Ready to trigger Rider + Customer sound alerts"
+                subtitle = "${activeCodOrders.size} active delivery orders · Paste location links & alert all riders",
+                trailing = {
+                    AnimatedPrimaryButton(
+                        onClick = { showCreateCallWhatsAppOrder = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = CorianderGreen, contentColor = CharcoalDeep),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("owner_new_call_whatsapp_order_btn")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Call/WA Order", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             )
         }
 
@@ -247,7 +273,7 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                 EmptyStateCard(
                     icon = Icons.Filled.LocationOn,
                     title = "No active COD deliveries right now",
-                    subtitle = "Incoming Cash on Delivery orders with pinned customer GPS coordinates will appear here for instant Rider dispatch."
+                    subtitle = "Incoming Cash on Delivery or Call/WhatsApp orders with location links or GPS pins appear here for instant Rider dispatch."
                 )
             }
         } else {
@@ -256,15 +282,19 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                     order = order,
                     hasRiders = activeRiders.isNotEmpty(),
                     onOpenMap = {
-                        LocationHelper.openNavigationToLocation(
-                            context,
-                            order.customerLat,
-                            order.customerLng,
-                            order.locationLabel.ifBlank { order.deliveryAddress }
+                        LocationHelper.openOrderLocation(
+                            context = context,
+                            locationLink = order.locationLink,
+                            hasLocation = order.hasLocation,
+                            lat = order.customerLat,
+                            lng = order.customerLng,
+                            addressFallback = order.deliveryAddress
                         ).onFailure {
-                            viewModel.showMessage(it.message ?: "Unable to launch Maps")
+                            viewModel.showMessage(it.message ?: "Unable to launch Maps or Link")
                         }
                     },
+                    onEditLocation = { editingOrderLocation = order },
+                    onNotifyAllRiders = { viewModel.notifyAllAvailableRidersForPickup(order) },
                     onAssignRider = { assigningOrder = order },
                     onMarkReadyAndAlert = { viewModel.advanceOrderStatus(order, OrderStatus.READY) },
                     onPrintBill = {
@@ -275,6 +305,56 @@ fun OwnerRidersTab(viewModel: RestaurantViewModel) {
                 )
             }
         }
+    }
+
+    if (showCreateCallWhatsAppOrder) {
+        CallWhatsAppOrderDialog(
+            initialChannel = OrderChannel.CALL,
+            menuItems = menuItems,
+            categories = menuCategories,
+            config = config,
+            isBusy = isBusy,
+            onDismiss = { showCreateCallWhatsAppOrder = false },
+            onSubmit = { ch, name, phone, addr, locInput, lines, notes, delFee, taxLbl, taxPct, taxPkr, notifyNow ->
+                viewModel.createStaffOrderDirectToKitchen(
+                    orderType = OrderType.COD_DELIVERY,
+                    tableLabel = "",
+                    customerName = name,
+                    customerPhone = phone,
+                    deliveryAddress = addr,
+                    cartLines = lines,
+                    notes = notes,
+                    deliveryFeePkr = delFee,
+                    taxLabel = taxLbl,
+                    taxPercent = taxPct,
+                    taxPkr = taxPkr,
+                    orderChannel = ch,
+                    locationLink = locInput,
+                    notifyAllRidersNow = notifyNow
+                ) { _, _ ->
+                    showCreateCallWhatsAppOrder = false
+                }
+            }
+        )
+    }
+
+    editingOrderLocation?.let { target ->
+        EditOrderLocationContactDialog(
+            order = target,
+            isBusy = isBusy,
+            onDismiss = { editingOrderLocation = null },
+            onSave = { name, phone, addr, locInput, ch ->
+                viewModel.updateOrderLocationAndContact(
+                    order = target,
+                    customerName = name,
+                    customerPhone = phone,
+                    deliveryAddress = addr,
+                    rawLocationInput = locInput,
+                    orderChannel = ch,
+                    onDone = { editingOrderLocation = null }
+                )
+            }
+        )
     }
 
     if (showCreateRider || editingRider != null) {
@@ -379,18 +459,21 @@ private fun AdminCodDispatchCard(
     order: OrderRecord,
     hasRiders: Boolean,
     onOpenMap: () -> Unit,
+    onEditLocation: () -> Unit,
+    onNotifyAllRiders: () -> Unit,
     onAssignRider: () -> Unit,
     onMarkReadyAndAlert: () -> Unit,
     onPrintBill: () -> Unit
 ) {
     val status = OrderStatus.fromRaw(order.status)
+    val hasLocationData = order.locationLink.isNotBlank() || order.hasLocation
     val badgeColor = when (status) {
         OrderStatus.READY -> CorianderGreen
         OrderStatus.OUT_FOR_DELIVERY -> TandoorCopper
         else -> SmokedAmber
     }
 
-    SmokedCard(borderColor = if (status == OrderStatus.READY) CorianderGreen else MaterialTheme.colorScheme.outline) {
+    SmokedCard(borderColor = if (status == OrderStatus.READY || order.riderAlertRequested) CorianderGreen else MaterialTheme.colorScheme.outline) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -408,7 +491,10 @@ private fun AdminCodDispatchCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                StatusPill(label = status.displayLabel, color = badgeColor)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OrderChannelBadge(orderChannel = order.orderChannel)
+                    StatusPill(label = status.displayLabel, color = badgeColor)
+                }
             }
 
             Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall)
@@ -418,54 +504,89 @@ private fun AdminCodDispatchCard(
                 color = SmokedAmber
             )
 
-            // GPS Pin Row
+            // Customer Location Link / GPS Pin Row
             Surface(
-                color = if (order.hasLocation) CorianderGreen.copy(alpha = 0.12f) else CrimsonEmber.copy(alpha = 0.12f),
+                color = if (hasLocationData) CorianderGreen.copy(alpha = 0.12f) else SmokedAmber.copy(alpha = 0.10f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (order.hasLocation) CorianderGreen.copy(alpha = 0.5f) else CrimsonEmber.copy(alpha = 0.4f))
+                border = BorderStroke(1.dp, if (hasLocationData) CorianderGreen.copy(alpha = 0.5f) else SmokedAmber.copy(alpha = 0.45f))
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.LocationOn,
-                            contentDescription = "Customer GPS",
-                            tint = if (order.hasLocation) CorianderGreen else CrimsonEmber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = if (order.hasLocation) "Customer GPS Attached" else "Manual Phone Order (No GPS Pin)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (order.hasLocation) CorianderGreen else CrimsonEmber
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (order.locationLink.isNotBlank()) Icons.Filled.Link else Icons.Filled.LocationOn,
+                                contentDescription = "Customer Location",
+                                tint = if (hasLocationData) CorianderGreen else SmokedAmber,
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (order.hasLocation) {
+                            Column {
                                 Text(
-                                    text = order.locationLabel.ifBlank { formatCoordinates(order.customerLat, order.customerLng) },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = when {
+                                        order.locationLink.isNotBlank() -> "Customer Location Link Attached"
+                                        order.hasLocation -> "Customer GPS Attached"
+                                        else -> "Manual Address (Attach Location Link)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (hasLocationData) CorianderGreen else SmokedAmber
                                 )
+                                if (order.locationLink.isNotBlank()) {
+                                    Text(
+                                        text = order.locationLink,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else if (order.hasLocation) {
+                                    Text(
+                                        text = order.locationLabel.ifBlank { formatCoordinates(order.customerLat, order.customerLng) },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
+                        IconButton(
+                            onClick = onEditLocation,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("owner_edit_order_location_${order.id}")
+                        ) {
+                            Icon(Icons.Filled.EditLocationAlt, contentDescription = "Attach Link or Edit Address", tint = SmokedAmber, modifier = Modifier.size(18.dp))
+                        }
                     }
-                    if (order.hasLocation) {
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = onOpenMap,
                             border = BorderStroke(1.dp, CorianderGreen),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Filled.Navigation, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Map", color = CorianderGreen)
+                            Text(if (order.locationLink.isNotBlank()) "Open Link" else "Open Map", color = CorianderGreen, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = onEditLocation,
+                            border = BorderStroke(1.dp, SmokedAmber),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (order.locationLink.isBlank()) "Paste Link / Edit" else "Edit Details", color = SmokedAmber, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -477,6 +598,25 @@ private fun AdminCodDispatchCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = CorianderGreen
                 )
+            } else if (order.riderAlertCount > 0L) {
+                StatusPill(label = "PICKUP ALERT SENT TO ALL RIDERS (×${order.riderAlertCount})", color = CorianderGreen)
+            }
+
+            if (status != OrderStatus.OUT_FOR_DELIVERY) {
+                AnimatedPrimaryButton(
+                    onClick = onNotifyAllRiders,
+                    colors = ButtonDefaults.buttonColors(containerColor = CorianderGreen, contentColor = CharcoalDeep),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("owner_notify_all_riders_${order.id}")
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (order.riderAlertCount > 0L) "Re-Notify All Available Riders" else "Notify All Available Riders for Pickup",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Row(
@@ -489,12 +629,10 @@ private fun AdminCodDispatchCard(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("admin_ready_alert_${order.id}"),
-                        colors = ButtonDefaults.buttonColors(containerColor = CorianderGreen, contentColor = CharcoalDeep),
+                        colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ready & Alert", fontWeight = FontWeight.Bold)
+                        Text("Mark Ready", fontWeight = FontWeight.Bold)
                     }
                 }
                 OutlinedButton(

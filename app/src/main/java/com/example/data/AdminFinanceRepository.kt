@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.services.LocationHelper
 import java.util.Locale
 import kotlin.random.Random
 
@@ -105,6 +106,19 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 .map { snap ->
                     snap.toObjects(ExpenseEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeVendors(uid: String): Flow<List<PermanentVendor>> = flow {
+        val path = "vendors"
+        emitAll(
+            db.collection("vendors")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PermanentVendor::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareByDescending<PermanentVendor> { it.active }.thenBy { it.vendorName.lowercase(Locale.US) })
                 }
                 .logAndRethrow(OperationType.LIST, path, uid)
         )
@@ -289,6 +303,13 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         taxLabel: String = "",
         taxPercent: Long = 0L,
         taxPkr: Long = 0L,
+        orderChannel: OrderChannel = OrderChannel.COUNTER,
+        locationLink: String = "",
+        customerLat: Double = 0.0,
+        customerLng: Double = 0.0,
+        locationLabel: String = "",
+        hasLocation: Boolean = false,
+        notifyAllRidersNow: Boolean = false,
         isOnline: Boolean = true
     ): Result<StaffOrderSubmission> {
         var path = "orders"
@@ -300,10 +321,32 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 require(cleanTable.isNotBlank()) { "Select or enter a Table / Cabin label for Dine-In." }
             }
             val cleanPhone = customerPhone.trim().take(30)
-            val cleanAddress = deliveryAddress.trim().take(240)
+            val parsedLoc = LocationHelper.extractLocationFromPastedText(locationLink)
+            if (locationLink.isNotBlank() && parsedLoc.locationLink.isBlank() && parsedLoc.lat == null) {
+                throw IllegalArgumentException("Paste a valid Google Maps / WhatsApp location link (https://...) or GPS coordinates.")
+            }
+            val finalLocationLink = parsedLoc.locationLink.take(500)
+            val finalLat = parsedLoc.lat ?: if (hasLocation) customerLat else 0.0
+            val finalLng = parsedLoc.lng ?: if (hasLocation) customerLng else 0.0
+            val finalHasLocation = (parsedLoc.lat != null && parsedLoc.lng != null) || hasLocation
+            val finalLocationLabel = when {
+                locationLabel.isNotBlank() -> locationLabel.trim().take(200)
+                finalHasLocation && finalLocationLink.isNotBlank() -> "Pasted Location Pin (${formatCoordinates(finalLat, finalLng)})"
+                finalHasLocation -> "GPS Pin (${formatCoordinates(finalLat, finalLng)})"
+                finalLocationLink.isNotBlank() -> "Attached Customer Location Link"
+                else -> ""
+            }
+            val rawAddress = deliveryAddress.trim().take(240)
             if (orderType == OrderType.COD_DELIVERY) {
-                require(cleanPhone.length >= 7) { "Enter customer phone for COD Delivery." }
-                require(cleanAddress.length >= 4) { "Enter delivery address for COD Delivery." }
+                require(cleanPhone.length >= 7) { "Enter customer mobile number for delivery." }
+                require(rawAddress.length >= 4 || finalLocationLink.isNotBlank() || finalHasLocation) {
+                    "Enter customer address or paste a location link for delivery."
+                }
+            }
+            val cleanAddress = if (rawAddress.isBlank() && (finalLocationLink.isNotBlank() || finalHasLocation)) {
+                "Pinned Location Link"
+            } else {
+                rawAddress
             }
 
             val subtotal = cartLines.sumOf { it.unitPricePkr * it.quantity }
@@ -327,13 +370,15 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 when (orderType) {
                     OrderType.DINE_IN -> "Dine-In ($cleanTable)"
                     OrderType.TAKEAWAY -> "Takeaway Guest"
-                    OrderType.COD_DELIVERY -> "Phone COD Guest"
+                    OrderType.COD_DELIVERY -> "${orderChannel.displayLabel} Guest"
                 }
             }.take(80)
             val paymentMethod = if (orderType == OrderType.COD_DELIVERY) "COD" else "CASH_COUNTER"
             val cleanNotes = notes.trim().take(300)
             val dateKey = todayDateKey()
             val monthKey = currentMonthKey()
+            val shouldAlertRiders = orderType == OrderType.COD_DELIVERY && notifyAllRidersNow
+            val initialRiderAlertCount = if (shouldAlertRiders) 1L else 0L
 
             val orderRef = db.collection("orders").document()
             path = orderRef.path
@@ -344,17 +389,21 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "orderNumber" to orderNum,
                     "userId" to uid,
                     "orderType" to orderType.name,
+                    "orderChannel" to orderChannel.name,
                     "tableLabel" to cleanTable,
                     "customerName" to cleanCustomerName,
                     "customerPhone" to cleanPhone,
                     "deliveryAddress" to cleanAddress,
-                    "customerLat" to 0.0,
-                    "customerLng" to 0.0,
-                    "locationLabel" to "",
-                    "hasLocation" to false,
+                    "locationLink" to finalLocationLink,
+                    "customerLat" to finalLat,
+                    "customerLng" to finalLng,
+                    "locationLabel" to finalLocationLabel,
+                    "hasLocation" to finalHasLocation,
                     "assignedRiderId" to "",
                     "assignedRiderName" to "",
                     "assignedRiderPhone" to "",
+                    "riderAlertRequested" to shouldAlertRiders,
+                    "riderAlertCount" to initialRiderAlertCount,
                     "itemsSummary" to summary,
                     "itemsDetail" to detail,
                     "itemCount" to itemCount,
@@ -382,7 +431,11 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             )
 
             // Kitchen/Staff live notification (order details ONLY — no billing/prices!)
-            val kitchenLocation = if (cleanTable.isNotBlank()) " · $cleanTable" else ""
+            val kitchenLocation = when {
+                cleanTable.isNotBlank() -> " · $cleanTable"
+                orderChannel == OrderChannel.CALL || orderChannel == OrderChannel.WHATSAPP -> " · ${orderChannel.displayLabel}"
+                else -> ""
+            }
             batch.set(
                 db.collection("notifications").document(),
                 mapOf(
@@ -396,6 +449,29 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
+
+            // Broadcast pickup alert to ALL available riders when requested
+            if (shouldAlertRiders) {
+                val locTag = when {
+                    finalLocationLink.isNotBlank() -> "Location Link Attached"
+                    finalHasLocation -> "GPS: ${formatCoordinates(finalLat, finalLng)}"
+                    else -> "Address: $cleanAddress"
+                }
+                batch.set(
+                    db.collection("notifications").document(),
+                    mapOf(
+                        "targetUid" to "ROLE_RIDER",
+                        "audience" to "RIDER",
+                        "title" to "PICKUP ALERT (${orderChannel.badgeLabel}): $orderNum".take(120),
+                        "message" to "$cleanCustomerName ($cleanPhone) · ${formatPkr(total)} COD · $locTag · $cleanAddress".take(400),
+                        "type" to "RIDER_READY",
+                        "read" to false,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
             val syncedOnline = awaitWriteSupportingOffline(batch.commit(), isOnline)
 
             val created = OrderRecord(
@@ -403,10 +479,18 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 orderNumber = orderNum,
                 userId = uid,
                 orderType = orderType.name,
+                orderChannel = orderChannel.name,
                 tableLabel = cleanTable,
                 customerName = cleanCustomerName,
                 customerPhone = cleanPhone,
                 deliveryAddress = cleanAddress,
+                locationLink = finalLocationLink,
+                customerLat = finalLat,
+                customerLng = finalLng,
+                locationLabel = finalLocationLabel,
+                hasLocation = finalHasLocation,
+                riderAlertRequested = shouldAlertRiders,
+                riderAlertCount = initialRiderAlertCount,
                 itemsSummary = summary,
                 itemsDetail = detail,
                 itemCount = itemCount,
@@ -436,6 +520,127 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun notifyAllAvailableRidersForPickup(
+        order: OrderRecord,
+        staffId: String,
+        customNote: String = ""
+    ): Result<Unit> {
+        val path = "orders/${order.id}"
+        return try {
+            val uid = requireUserId()
+            require(order.id.isNotBlank()) { "Order reference missing." }
+            val channel = OrderChannel.fromRaw(order.orderChannel)
+            val locSummary = when {
+                order.locationLink.isNotBlank() -> "Location Link Attached"
+                order.hasLocation -> "GPS (${formatCoordinates(order.customerLat, order.customerLng)})"
+                order.deliveryAddress.isNotBlank() -> order.deliveryAddress
+                else -> "Hasilpur Delivery"
+            }
+            val noteSuffix = if (customNote.trim().isNotBlank()) " · Note: ${customNote.trim()}" else ""
+            val phonePart = if (order.customerPhone.isNotBlank()) " (${order.customerPhone})" else ""
+            val batch = db.batch()
+            batch.update(
+                db.collection("orders").document(order.id),
+                mapOf(
+                    "riderAlertRequested" to true,
+                    "riderAlertCount" to FieldValue.increment(1L),
+                    "handledByStaffId" to staffId.trim().ifBlank { "STAFF" }.take(32),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("notifications").document(),
+                mapOf(
+                    "targetUid" to "ROLE_RIDER",
+                    "audience" to "RIDER",
+                    "title" to "PICKUP ALERT: ${order.orderNumber} (${channel.badgeLabel})".take(120),
+                    "message" to "${order.customerName}$phonePart · ${formatPkr(order.totalPkr)} COD · $locSummary · ${order.deliveryAddress}$noteSuffix".take(400),
+                    "type" to "RIDER_READY",
+                    "read" to false,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateOrderCustomerLocationAndContact(
+        order: OrderRecord,
+        customerName: String,
+        customerPhone: String,
+        deliveryAddress: String,
+        rawLocationInput: String,
+        orderChannel: OrderChannel,
+        staffId: String
+    ): Result<Unit> {
+        val path = "orders/${order.id}"
+        return try {
+            requireUserId()
+            require(order.id.isNotBlank()) { "Order reference missing." }
+            val cleanName = customerName.trim().ifBlank { order.customerName.ifBlank { "${orderChannel.displayLabel} Guest" } }.take(80)
+            val cleanPhone = customerPhone.trim().take(30)
+            val rawAddress = deliveryAddress.trim().take(240)
+            val parsed = LocationHelper.extractLocationFromPastedText(rawLocationInput)
+            if (rawLocationInput.isNotBlank() && parsed.locationLink.isBlank() && parsed.lat == null) {
+                throw IllegalArgumentException("Paste a valid Google Maps / WhatsApp location link (https://...) or GPS coordinates.")
+            }
+            val finalLink = parsed.locationLink.take(500)
+            val finalLat = parsed.lat ?: if (rawLocationInput.isBlank()) 0.0 else order.customerLat
+            val finalLng = parsed.lng ?: if (rawLocationInput.isBlank()) 0.0 else order.customerLng
+            val finalHasLocation = (parsed.lat != null && parsed.lng != null) ||
+                (rawLocationInput.isNotBlank() && finalLink.isBlank() && order.hasLocation)
+            val finalLocationLabel = when {
+                parsed.lat != null && parsed.lng != null && finalLink.isNotBlank() ->
+                    "Pasted Location Pin (${formatCoordinates(parsed.lat, parsed.lng)})"
+                parsed.lat != null && parsed.lng != null ->
+                    "GPS Coordinates (${formatCoordinates(parsed.lat, parsed.lng)})"
+                finalLink.isNotBlank() -> "Attached Customer Location Link"
+                else -> ""
+            }
+
+            if (order.orderType == OrderType.COD_DELIVERY.name) {
+                require(cleanPhone.length >= 7) { "Enter customer mobile number (at least 7 digits)." }
+                require(rawAddress.length >= 4 || finalLink.isNotBlank() || finalHasLocation) {
+                    "Enter manual delivery address or attach a customer location link."
+                }
+            }
+            val finalAddress = if (rawAddress.isBlank() && (finalLink.isNotBlank() || finalHasLocation)) {
+                "Pinned Location Link"
+            } else {
+                rawAddress
+            }
+
+            db.collection("orders").document(order.id).update(
+                mapOf(
+                    "customerName" to cleanName,
+                    "customerPhone" to cleanPhone,
+                    "deliveryAddress" to finalAddress,
+                    "locationLink" to finalLink,
+                    "customerLat" to finalLat,
+                    "customerLng" to finalLng,
+                    "locationLabel" to finalLocationLabel,
+                    "hasLocation" to finalHasLocation,
+                    "orderChannel" to orderChannel.name,
+                    "handledByStaffId" to staffId.trim().ifBlank { "STAFF" }.take(32),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -518,10 +723,10 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                 )
             )
             if (nextStatus == OrderStatus.READY && isCodDelivery) {
-                val gpsTag = if (order.hasLocation) {
-                    "GPS: ${formatCoordinates(order.customerLat, order.customerLng)}"
-                } else {
-                    "Address: ${order.deliveryAddress}"
+                val gpsTag = when {
+                    order.locationLink.isNotBlank() -> "Location Link Attached"
+                    order.hasLocation -> "GPS: ${formatCoordinates(order.customerLat, order.customerLng)}"
+                    else -> "Address: ${order.deliveryAddress}"
                 }
                 batch.set(
                     db.collection("notifications").document(),
@@ -730,7 +935,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             val effectivePrice = cleanVarieties.firstOrNull()?.pricePkr ?: pricePkr
             require(effectivePrice in 50L..250000L) { "Price must be between Rs. 50 and Rs. 250,000." }
             val encodedVarieties = encodeDishVarieties(cleanVarieties)
-            val cleanPhoto = photoBase64.trim().take(215000)
+            val cleanPhoto = photoBase64.trim().take(740000)
             if (existingId.isNullOrBlank()) {
                 val ref = db.collection("menuItems").document()
                 path = ref.path
@@ -1168,7 +1373,13 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         notes: String,
         vendorName: String = "",
         vendorPhone: String = "",
+        vendorId: String = "",
+        vendorAddress: String = "",
+        vendorBankDetails: String = "",
         invoiceNumber: String = "",
+        paymentMethod: VendorPaymentMethod = VendorPaymentMethod.CASH,
+        paymentDescription: String = "",
+        paymentReference: String = "",
         paymentStatus: ExpensePaymentStatus = ExpensePaymentStatus.PAID,
         dateKey: String = todayDateKey(),
         monthKey: String = currentMonthKey(),
@@ -1189,9 +1400,15 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                         "amountPkr" to amountPkr,
                         "dateKey" to dateKey.take(10),
                         "monthKey" to monthKey.take(7),
+                        "vendorId" to vendorId.trim().take(80),
                         "vendorName" to vendorName.trim().take(80),
                         "vendorPhone" to vendorPhone.trim().take(30),
+                        "vendorAddress" to vendorAddress.trim().take(180),
+                        "vendorBankDetails" to vendorBankDetails.trim().take(240),
                         "invoiceNumber" to invoiceNumber.trim().take(40),
+                        "paymentMethod" to paymentMethod.name,
+                        "paymentDescription" to paymentDescription.trim().take(240),
+                        "paymentReference" to paymentReference.trim().take(80),
                         "paymentStatus" to paymentStatus.name,
                         "notes" to notes.trim().take(300),
                         "recordedByUid" to uid,
@@ -1210,16 +1427,30 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun updateExpensePaymentStatus(expenseId: String, status: ExpensePaymentStatus): Result<Unit> {
+    suspend fun updateExpensePaymentStatus(
+        expenseId: String,
+        status: ExpensePaymentStatus,
+        paymentMethod: VendorPaymentMethod? = null,
+        paymentDescription: String? = null,
+        paymentReference: String? = null
+    ): Result<Unit> {
         val path = "expenses/$expenseId"
         return try {
             requireUserId()
-            db.collection("expenses").document(expenseId).update(
-                mapOf(
-                    "paymentStatus" to status.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "paymentStatus" to status.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (paymentMethod != null) {
+                updates["paymentMethod"] = paymentMethod.name
+            }
+            if (paymentDescription != null) {
+                updates["paymentDescription"] = paymentDescription.trim().take(240)
+            }
+            if (paymentReference != null) {
+                updates["paymentReference"] = paymentReference.trim().take(80)
+            }
+            db.collection("expenses").document(expenseId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1234,6 +1465,104 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         return try {
             requireUserId()
             db.collection("expenses").document(expenseId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveVendor(
+        existing: PermanentVendor?,
+        vendorName: String,
+        businessCategory: ExpenseCategory,
+        contactPerson: String,
+        phone: String,
+        address: String,
+        bankName: String,
+        accountTitle: String,
+        accountNumber: String,
+        iban: String,
+        mobileWalletNumber: String,
+        defaultPaymentMethod: VendorPaymentMethod,
+        notes: String,
+        active: Boolean = true,
+        isOnline: Boolean = true
+    ): Result<String> {
+        var path = if (existing == null) "vendors" else "vendors/${existing.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanName = vendorName.trim().take(100)
+            require(cleanName.length >= 2) { "Enter permanent vendor name (at least 2 characters)." }
+
+            if (existing == null) {
+                val ref = db.collection("vendors").document()
+                path = ref.path
+                awaitWriteSupportingOffline(
+                    ref.set(
+                        mapOf(
+                            "vendorName" to cleanName,
+                            "businessCategory" to businessCategory.name,
+                            "contactPerson" to contactPerson.trim().take(80),
+                            "phone" to phone.trim().take(30),
+                            "address" to address.trim().take(200),
+                            "bankName" to bankName.trim().take(80),
+                            "accountTitle" to accountTitle.trim().take(100),
+                            "accountNumber" to accountNumber.trim().take(50),
+                            "iban" to iban.trim().uppercase(Locale.US).take(40),
+                            "mobileWalletNumber" to mobileWalletNumber.trim().take(30),
+                            "defaultPaymentMethod" to defaultPaymentMethod.name,
+                            "notes" to notes.trim().take(300),
+                            "active" to active,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ),
+                    isOnline
+                )
+                Result.success(ref.id)
+            } else {
+                val ref = db.collection("vendors").document(existing.id)
+                path = ref.path
+                awaitWriteSupportingOffline(
+                    ref.update(
+                        mapOf(
+                            "vendorName" to cleanName,
+                            "businessCategory" to businessCategory.name,
+                            "contactPerson" to contactPerson.trim().take(80),
+                            "phone" to phone.trim().take(30),
+                            "address" to address.trim().take(200),
+                            "bankName" to bankName.trim().take(80),
+                            "accountTitle" to accountTitle.trim().take(100),
+                            "accountNumber" to accountNumber.trim().take(50),
+                            "iban" to iban.trim().uppercase(Locale.US).take(40),
+                            "mobileWalletNumber" to mobileWalletNumber.trim().take(30),
+                            "defaultPaymentMethod" to defaultPaymentMethod.name,
+                            "notes" to notes.trim().take(300),
+                            "active" to active,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ),
+                    isOnline
+                )
+                Result.success(existing.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existing == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVendor(vendorId: String): Result<Unit> {
+        val path = "vendors/$vendorId"
+        return try {
+            requireUserId()
+            db.collection("vendors").document(vendorId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1552,7 +1881,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             require(cleanLabel.length in 2..40) { "Category name must be 2–40 characters." }
             val code = normalizeCategoryCode(cleanLabel)
             require(code.length in 2..40) { "Use letters or numbers for the category name." }
-            val cleanPhoto = photoBase64.trim().take(215000)
+            val cleanPhoto = photoBase64.trim().take(740000)
             val docId = "cat_${code.lowercase(Locale.US)}"
             path = "menuCategories/$docId"
             val docRef = db.collection("menuCategories").document(docId)
@@ -1600,7 +1929,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         return try {
             requireUserId()
             require(cleanLabel.length in 2..40) { "Category name must be 2–40 characters." }
-            val cleanPhoto = newPhotoBase64.trim().take(215000)
+            val cleanPhoto = newPhotoBase64.trim().take(740000)
             val docRef = db.collection("menuCategories").document(docId)
             val snap = docRef.get().await()
             if (snap.exists()) {
@@ -2313,15 +2642,22 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
             if (alsoLogExpense) {
                 val cycleTag = if (payCycle == SalaryCycle.DAILY) "Daily Wage" else "Monthly Salary"
                 val statusTag = if (paymentStatus == SalaryPayoutStatus.ADVANCE) "Advance" else cycleTag
+                val mappedMethod = when (paymentMethod) {
+                    SalaryPaymentMethod.BANK_TRANSFER -> VendorPaymentMethod.BANK_TRANSFER
+                    SalaryPaymentMethod.EASYPAISA_JAZZCASH -> VendorPaymentMethod.EASYPAISA
+                    SalaryPaymentMethod.CASH -> VendorPaymentMethod.CASH
+                }
                 batch.set(
                     db.collection("expenses").document(),
                     mapOf(
                         "title" to "$statusTag: ${staff.fullName} (${staff.staffId}) · $cleanPeriod".take(100),
                         "category" to ExpenseCategory.SALARIES.name,
                         "amountPkr" to safeNet,
-                        "vendorName" to staff.fullName.trim().take(100),
+                        "vendorName" to staff.fullName.trim().take(80),
                         "vendorPhone" to staff.phone.trim().take(30),
                         "invoiceNumber" to "PAY-$cleanPeriod".take(40),
+                        "paymentMethod" to mappedMethod.name,
+                        "paymentDescription" to "$statusTag paid via ${paymentMethod.displayLabel}${if (cleanNotes.isNotBlank()) " · $cleanNotes" else ""}".take(240),
                         "paymentStatus" to ExpensePaymentStatus.PAID.name,
                         "dateKey" to dateKey,
                         "monthKey" to monthKey,
@@ -2418,10 +2754,12 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "orderNumber" to order.orderNumber.take(32),
                     "userId" to uid,
                     "orderType" to order.orderType.ifBlank { OrderType.DINE_IN.name },
+                    "orderChannel" to order.orderChannel.ifBlank { OrderChannel.COUNTER.name },
                     "tableLabel" to order.tableLabel.take(40),
                     "customerName" to order.customerName.ifBlank { "Walk-In Guest" }.take(80),
                     "customerPhone" to order.customerPhone.take(30),
                     "deliveryAddress" to order.deliveryAddress.take(240),
+                    "locationLink" to order.locationLink.take(500),
                     "customerLat" to order.customerLat,
                     "customerLng" to order.customerLng,
                     "locationLabel" to order.locationLabel.take(200),
@@ -2429,6 +2767,8 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "assignedRiderId" to order.assignedRiderId.take(32),
                     "assignedRiderName" to order.assignedRiderName.take(80),
                     "assignedRiderPhone" to order.assignedRiderPhone.take(30),
+                    "riderAlertRequested" to order.riderAlertRequested,
+                    "riderAlertCount" to order.riderAlertCount.coerceIn(0L, 1000L),
                     "itemsSummary" to order.itemsSummary.take(1000),
                     "itemsDetail" to order.itemsDetail.take(4000),
                     "itemCount" to order.itemCount.coerceIn(1L, 100L),
@@ -2475,9 +2815,15 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "amountPkr" to expense.amountPkr.coerceIn(1L, 10000000L),
                     "dateKey" to expense.dateKey.ifBlank { todayDateKey() },
                     "monthKey" to expense.monthKey.ifBlank { currentMonthKey() },
+                    "vendorId" to expense.vendorId.take(80),
                     "vendorName" to expense.vendorName.take(80),
                     "vendorPhone" to expense.vendorPhone.take(30),
+                    "vendorAddress" to expense.vendorAddress.take(180),
+                    "vendorBankDetails" to expense.vendorBankDetails.take(240),
                     "invoiceNumber" to expense.invoiceNumber.take(40),
+                    "paymentMethod" to VendorPaymentMethod.fromRaw(expense.paymentMethod).name,
+                    "paymentDescription" to expense.paymentDescription.take(240),
+                    "paymentReference" to expense.paymentReference.take(80),
                     "paymentStatus" to expense.paymentStatus.ifBlank { ExpensePaymentStatus.PAID.name },
                     "notes" to expense.notes.take(300),
                     "recordedByUid" to uid,

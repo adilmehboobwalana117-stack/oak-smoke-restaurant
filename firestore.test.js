@@ -1849,6 +1849,386 @@ test("Dish & Category photos, Restaurant/Delivery hours, Staff auto-lock/timed a
   );
 });
 
+test("Call & WhatsApp Orders: Location Link Paste, Manual Address Edit & All-Rider Pickup Alerts", async () => {
+  await seedOwnerAndStaff();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const riderDb = testEnv.authenticatedContext(RIDER_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("roleGrants").doc(RIDER_UID).set({
+      userId: RIDER_UID,
+      role: "RIDER",
+      staffDocId: "rider_1",
+      staffId: "RD-101",
+      credHash: "r".repeat(64),
+      createdAt: ts(-5000),
+      updatedAt: ts(-5000),
+    });
+  });
+
+  // 1. Staff creates a WHATSAPP COD order with pasted Google Maps location link and immediate rider pickup alert
+  await assertSucceeds(
+    staffDb.collection("orders").doc("order_whatsapp_1").set({
+      orderNumber: "OS-7701",
+      userId: STAFF_UID,
+      orderType: "COD_DELIVERY",
+      orderChannel: "WHATSAPP",
+      tableLabel: "",
+      customerName: "Bilal Ahmed",
+      customerPhone: "0301-9876543",
+      deliveryAddress: "Model Town B, Hasilpur",
+      locationLink: "https://maps.app.goo.gl/OakSmokePin123",
+      customerLat: 29.6922,
+      customerLng: 72.5457,
+      locationLabel: "Pasted Location Pin",
+      hasLocation: true,
+      assignedRiderId: "",
+      assignedRiderName: "",
+      assignedRiderPhone: "",
+      riderAlertRequested: true,
+      riderAlertCount: 1,
+      itemsSummary: "1x Oak Smoked Mutton Karahi (Full)",
+      itemsDetail: "1||Oak Smoked Mutton Karahi (Full)||4800||4800",
+      itemCount: 1,
+      subtotalPkr: 4800,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      discountLabel: "",
+      promoCode: "",
+      deliveryFeePkr: 150,
+      serviceChargePercent: 0,
+      serviceChargePkr: 0,
+      taxLabel: "",
+      taxPercent: 0,
+      taxPkr: 0,
+      totalPkr: 4950,
+      paymentMethod: "COD",
+      status: "GRILLING",
+      handledByStaffId: "OS-102",
+      notes: "WhatsApp personal number order",
+      dateKey: "2026-12-12",
+      monthKey: "2026-12",
+      createdAt: ts(-2000),
+      updatedAt: ts(-2000),
+    })
+  );
+
+  // 2. Malicious javascript: scheme in locationLink is strictly rejected
+  await assertFails(
+    staffDb.collection("orders").doc("order_bad_link").set({
+      orderNumber: "OS-7702",
+      userId: STAFF_UID,
+      orderType: "COD_DELIVERY",
+      orderChannel: "CALL",
+      tableLabel: "",
+      customerName: "Bad Link Test",
+      customerPhone: "0301-1112223",
+      deliveryAddress: "Hasilpur",
+      locationLink: "javascript:alert(1)",
+      customerLat: 0.0,
+      customerLng: 0.0,
+      locationLabel: "",
+      hasLocation: false,
+      riderAlertRequested: false,
+      riderAlertCount: 0,
+      itemsSummary: "1x Tikka",
+      itemCount: 1,
+      subtotalPkr: 600,
+      loyaltyPointsRedeemed: 0,
+      discountPkr: 0,
+      totalPkr: 600,
+      paymentMethod: "COD",
+      status: "GRILLING",
+      handledByStaffId: "OS-102",
+      notes: "",
+      dateKey: "2026-12-12",
+      monthKey: "2026-12",
+      createdAt: ts(-1900),
+      updatedAt: ts(-1900),
+    })
+  );
+
+  // 3. Staff & Owner can attach/update customer location link, manual address, mobile number & trigger rider alert
+  await assertSucceeds(
+    staffDb.collection("orders").doc("order_whatsapp_1").update({
+      customerPhone: "0301-9998887",
+      deliveryAddress: "Street 4, Model Town B, Hasilpur",
+      locationLink: "https://maps.google.com/?q=29.6922,72.5457",
+      orderChannel: "CALL",
+      riderAlertRequested: true,
+      riderAlertCount: 2,
+      handledByStaffId: "OS-102",
+      updatedAt: ts(-1500),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("orders").doc("order_whatsapp_1").update({
+      locationLink: "https://maps.app.goo.gl/OwnerUpdatedPin99",
+      deliveryAddress: "Near Canal Bridge, Hasilpur",
+      updatedAt: ts(-1400),
+    })
+  );
+
+  // 4. Staff CANNOT tamper with totalPkr when editing customer location/contact
+  await assertFails(
+    staffDb.collection("orders").doc("order_whatsapp_1").update({
+      deliveryAddress: "Tampered",
+      totalPkr: 100,
+      updatedAt: ts(-1350),
+    })
+  );
+
+  // 5. Staff broadcasts pickup notification to ALL available riders (audience: RIDER) and Rider reads it
+  await assertSucceeds(
+    staffDb.collection("notifications").doc("rider_pickup_bcast_1").set({
+      targetUid: "ROLE_RIDER",
+      audience: "RIDER",
+      title: "PICKUP ALERT: OS-7701 (WHATSAPP)",
+      message: "Bilal Ahmed (0301-9998887) · Rs. 4,950 COD · Location Link Attached",
+      type: "RIDER_READY",
+      read: false,
+      createdByUid: STAFF_UID,
+      createdAt: ts(-1300),
+    })
+  );
+  await assertSucceeds(
+    riderDb.collection("notifications").where("audience", "==", "RIDER").get()
+  );
+
+  // 6. Customer CANNOT broadcast fake rider alerts or edit order location
+  await assertFails(
+    custDb.collection("notifications").doc("cust_fake_rider_bcast").set({
+      targetUid: "ROLE_RIDER",
+      audience: "RIDER",
+      title: "FAKE ALERT",
+      message: "Spoofed",
+      type: "RIDER_READY",
+      read: false,
+      createdByUid: CUSTOMER_UID,
+      createdAt: ts(-1250),
+    })
+  );
+
+  // 7. Rider can claim & start delivery on a riderAlertRequested order even while status is GRILLING
+  await assertSucceeds(
+    riderDb.collection("orders").doc("order_whatsapp_1").update({
+      status: "OUT_FOR_DELIVERY",
+      assignedRiderId: "RD-101",
+      assignedRiderName: "Imran Rider",
+      assignedRiderPhone: "0300-5554443",
+      handledByStaffId: "RD-101",
+      updatedAt: ts(-1100),
+    })
+  );
+
+  // 8. Rider marks order DELIVERED -> Staff can no longer edit a finalized DELIVERED order
+  await assertSucceeds(
+    riderDb.collection("orders").doc("order_whatsapp_1").update({
+      status: "DELIVERED",
+      handledByStaffId: "RD-101",
+      updatedAt: ts(-900),
+    })
+  );
+  await assertFails(
+    staffDb.collection("orders").doc("order_whatsapp_1").update({
+      deliveryAddress: "Late Edit After Delivery",
+      updatedAt: ts(-800),
+    })
+  );
+});
+
+test("Permanent Vendors with bank details, Daily Expenses & HD dish photos enforce Owner and Manager rules", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_99";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const t = ts(-9000);
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "manager_1",
+      staffId: "OS-010",
+      credHash: OWNER_CRED_HASH,
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const custDb = testEnv.authenticatedContext(CUSTOMER_UID).firestore();
+  const now = ts(-3000);
+
+  // 1. Owner creates a Permanent Vendor with full Bank & Wallet details
+  await assertSucceeds(
+    ownerDb.collection("vendors").doc("vendor_meats_1").set({
+      vendorName: "Al-Madina Meat House",
+      businessCategory: "INGREDIENTS",
+      contactPerson: "Haji Tariq",
+      phone: "0300-7711223",
+      address: "Sabzi Mandi Road, Hasilpur",
+      bankName: "Meezan Bank",
+      accountTitle: "Al-Madina Meat Traders",
+      accountNumber: "01020104556677",
+      iban: "PK36MEZN0001020104556677",
+      mobileWalletNumber: "0300-7711223",
+      defaultPaymentMethod: "BANK_TRANSFER",
+      notes: "Fresh morning mutton supply",
+      active: true,
+      createdByUid: OWNER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Manager can read and update Permanent Vendor bank details, and create another Permanent Vendor
+  await assertSucceeds(managerDb.collection("vendors").get());
+  await assertSucceeds(
+    managerDb.collection("vendors").doc("vendor_meats_1").update({
+      mobileWalletNumber: "0301-8899001",
+      defaultPaymentMethod: "RAAST",
+      updatedAt: ts(-2500),
+    })
+  );
+  await assertSucceeds(
+    managerDb.collection("vendors").doc("vendor_coal_2").set({
+      vendorName: "Hasilpur Oak Coal Depot",
+      businessCategory: "CHARCOAL_FUEL",
+      contactPerson: "Aslam Khan",
+      phone: "0302-4455667",
+      address: "Bypass Road, Hasilpur",
+      bankName: "HBL",
+      accountTitle: "Aslam Coal Traders",
+      accountNumber: "998877665544",
+      iban: "",
+      mobileWalletNumber: "0302-4455667",
+      defaultPaymentMethod: "EASYPAISA",
+      notes: "Dry oak charcoal bags",
+      active: true,
+      createdByUid: MANAGER_UID,
+      createdAt: ts(-2400),
+      updatedAt: ts(-2400),
+    })
+  );
+
+  // 3. Manager CANNOT delete Permanent Vendor; Owner CAN delete it
+  await assertFails(managerDb.collection("vendors").doc("vendor_coal_2").delete());
+  await assertSucceeds(ownerDb.collection("vendors").doc("vendor_coal_2").delete());
+
+  // 4. Staff & Customer CANNOT read or create Permanent Vendors
+  await assertFails(staffDb.collection("vendors").get());
+  await assertFails(custDb.collection("vendors").get());
+  await assertFails(
+    staffDb.collection("vendors").doc("vendor_hack").set({
+      vendorName: "Fake Vendor",
+      businessCategory: "OTHER",
+      defaultPaymentMethod: "CASH",
+      active: true,
+      createdByUid: STAFF_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 5. Manager logs Daily Expense with full Vendor Details, Bank Info, Payment Method & Description
+  await assertSucceeds(
+    managerDb.collection("expenses").doc("exp_daily_vendor_1").set({
+      title: "Fresh Mutton 15kg",
+      category: "INGREDIENTS",
+      amountPkr: 24500,
+      dateKey: "2026-12-12",
+      monthKey: "2026-12",
+      vendorId: "vendor_meats_1",
+      vendorName: "Al-Madina Meat House",
+      vendorPhone: "0300-7711223",
+      vendorAddress: "Sabzi Mandi Road, Hasilpur",
+      vendorBankDetails: "Meezan Bank · Al-Madina Meat Traders · A/C: 01020104556677",
+      invoiceNumber: "INV-2026-99",
+      paymentMethod: "BANK_TRANSFER",
+      paymentDescription: "Paid via Meezan Bank transfer for morning mutton bill",
+      paymentReference: "MEZN-TXN-88412",
+      paymentStatus: "CREDIT",
+      notes: "Morning delivery verified",
+      recordedByUid: MANAGER_UID,
+      createdAt: ts(-2000),
+      updatedAt: ts(-2000),
+    })
+  );
+
+  // 6. Owner & Manager can read Daily Expenses and settle Credit invoice with payment method & ref
+  await assertSucceeds(ownerDb.collection("expenses").get());
+  await assertSucceeds(managerDb.collection("expenses").get());
+  await assertSucceeds(
+    managerDb.collection("expenses").doc("exp_daily_vendor_1").update({
+      paymentStatus: "PAID",
+      paymentMethod: "RAAST",
+      paymentDescription: "Settled in full via Raast transfer",
+      paymentReference: "RAAST-99102",
+      updatedAt: ts(-1500),
+    })
+  );
+
+  // 7. Invalid paymentMethod on expense is rejected
+  await assertFails(
+    ownerDb.collection("expenses").doc("exp_bad_method").set({
+      title: "Bad Method Test",
+      category: "OTHER",
+      amountPkr: 1000,
+      dateKey: "2026-12-12",
+      monthKey: "2026-12",
+      paymentMethod: "CRYPTO_INVALID",
+      paymentStatus: "PAID",
+      recordedByUid: OWNER_UID,
+      createdAt: ts(-1200),
+      updatedAt: ts(-1200),
+    })
+  );
+
+  // 8. Regular Staff & Customer are strictly blocked from reading or logging Daily Expenses
+  await assertFails(staffDb.collection("expenses").get());
+  await assertFails(custDb.collection("expenses").get());
+
+  // 9. HD Dish photoBase64 (up to 750,000 chars) succeeds; oversized (>750,000 chars) is rejected
+  await assertSucceeds(
+    ownerDb.collection("menuItems").doc("hd_dish_1").set({
+      catalogType: "MENU",
+      name: "HD Smoked Lamb Chops",
+      category: "BBQ",
+      description: "Charcoal-grilled lamb chops in HD showcase photo.",
+      pricePkr: 2400,
+      varietiesDetail: "Half||2400\nFull||4600",
+      imageKey: "kebabs",
+      photoBase64: "A".repeat(520000),
+      dailySpecial: true,
+      available: true,
+      spiceLevel: "MEDIUM",
+      prepMinutes: 25,
+      createdAt: ts(-1100),
+      updatedAt: ts(-1100),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("menuItems").doc("hd_dish_too_big").set({
+      catalogType: "MENU",
+      name: "Too Huge Photo Dish",
+      category: "BBQ",
+      description: "Exceeds 750k limit.",
+      pricePkr: 1200,
+      imageKey: "kebabs",
+      photoBase64: "A".repeat(760000),
+      dailySpecial: false,
+      available: true,
+      spiceLevel: "MILD",
+      prepMinutes: 15,
+      createdAt: ts(-1000),
+      updatedAt: ts(-1000),
+    })
+  );
+});
+
 
 
 

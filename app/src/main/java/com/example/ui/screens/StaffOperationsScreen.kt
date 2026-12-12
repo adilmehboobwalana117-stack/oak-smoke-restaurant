@@ -54,6 +54,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.FeedbackCategory
 import com.example.data.FeedbackEntry
 import com.example.data.InventoryCategory
@@ -70,7 +74,9 @@ import com.example.data.formatTimestampShort
 import com.example.services.LocationHelper
 import com.example.services.OrderPrintService
 import com.example.ui.components.AdminAlarmControlStrip
+import com.example.ui.components.EditOrderLocationContactDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.OrderChannelBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SmokedCard
 import com.example.ui.components.StatusPill
@@ -93,6 +99,7 @@ fun StaffOperationsScreen(viewModel: RestaurantViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf(
         "Take Order",
+        "Online Orders",
         "Kitchen (KOT)",
         "Orders & Bills",
         "Reservations",
@@ -131,10 +138,11 @@ fun StaffOperationsScreen(viewModel: RestaurantViewModel) {
 
         when (selectedTab) {
             0 -> StaffTakeOrderTab(viewModel)
-            1 -> KitchenDisplayTab(viewModel)
-            2 -> StaffOrdersBoardTab(viewModel)
-            3 -> StaffReservationsDeskTab(viewModel)
-            4 -> StaffInventoryTab(viewModel)
+            1 -> StaffOnlineOrdersTab(viewModel)
+            2 -> KitchenDisplayTab(viewModel)
+            3 -> StaffOrdersBoardTab(viewModel)
+            4 -> StaffReservationsDeskTab(viewModel)
+            5 -> StaffInventoryTab(viewModel)
             else -> StaffProfileFeedbackTab(viewModel)
         }
     }
@@ -146,7 +154,9 @@ private fun StaffOrdersBoardTab(viewModel: RestaurantViewModel) {
     val allOrders by viewModel.allOrders.collectAsStateWithLifecycle()
     val pendingSyncIds by viewModel.pendingSyncOrderIds.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf("ACTIVE") }
+    var editingOrderLocation by remember { mutableStateOf<OrderRecord?>(null) }
 
     val filtered = remember(allOrders, filter) {
         when (filter) {
@@ -200,15 +210,19 @@ private fun StaffOrdersBoardTab(viewModel: RestaurantViewModel) {
                     isPendingSync = order.id in pendingSyncIds,
                     onAdvance = { next -> viewModel.advanceOrderStatus(order, next) },
                     onOpenMap = {
-                        LocationHelper.openNavigationToLocation(
-                            context,
-                            order.customerLat,
-                            order.customerLng,
-                            order.locationLabel.ifBlank { order.deliveryAddress }
+                        LocationHelper.openOrderLocation(
+                            context = context,
+                            locationLink = order.locationLink,
+                            hasLocation = order.hasLocation,
+                            lat = order.customerLat,
+                            lng = order.customerLng,
+                            addressFallback = order.deliveryAddress
                         ).onFailure {
-                            viewModel.showMessage(it.message ?: "Unable to launch Maps")
+                            viewModel.showMessage(it.message ?: "Unable to launch Maps or Link")
                         }
                     },
+                    onEditLocation = { editingOrderLocation = order },
+                    onNotifyAllRiders = { viewModel.notifyAllAvailableRidersForPickup(order) },
                     onPrintKot = {
                         OrderPrintService.printKitchenTicket(context, order).onFailure {
                             viewModel.showMessage(it.message ?: "Unable to print KOT")
@@ -223,6 +237,25 @@ private fun StaffOrdersBoardTab(viewModel: RestaurantViewModel) {
             }
         }
     }
+
+    editingOrderLocation?.let { target ->
+        EditOrderLocationContactDialog(
+            order = target,
+            isBusy = isBusy,
+            onDismiss = { editingOrderLocation = null },
+            onSave = { name, phone, addr, locInput, ch ->
+                viewModel.updateOrderLocationAndContact(
+                    order = target,
+                    customerName = name,
+                    customerPhone = phone,
+                    deliveryAddress = addr,
+                    rawLocationInput = locInput,
+                    orderChannel = ch,
+                    onDone = { editingOrderLocation = null }
+                )
+            }
+        )
+    }
 }
 
 @Composable
@@ -231,6 +264,8 @@ private fun StaffOrderActionCard(
     isPendingSync: Boolean,
     onAdvance: (OrderStatus) -> Unit,
     onOpenMap: () -> Unit,
+    onEditLocation: () -> Unit,
+    onNotifyAllRiders: () -> Unit,
     onPrintKot: () -> Unit,
     onPrintBill: () -> Unit
 ) {
@@ -269,6 +304,9 @@ private fun StaffOrderActionCard(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (orderType == OrderType.COD_DELIVERY) {
+                        OrderChannelBadge(orderChannel = order.orderChannel)
+                    }
                     if (isPendingSync) {
                         StatusPill(label = "PENDING SYNC", color = TandoorCopper)
                     }
@@ -297,7 +335,8 @@ private fun StaffOrderActionCard(
             if (order.notes.isNotBlank()) {
                 Text("Note: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (order.hasLocation) {
+            val isActiveOrder = status != OrderStatus.DELIVERED && status != OrderStatus.CANCELLED
+            if (orderType == OrderType.COD_DELIVERY || order.hasLocation || order.locationLink.isNotBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -308,17 +347,37 @@ private fun StaffOrderActionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Filled.LocationOn, contentDescription = "GPS Pin", tint = CorianderGreen, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = if (order.locationLink.isNotBlank()) Icons.Filled.Link else Icons.Filled.LocationOn,
+                            contentDescription = "Customer Location",
+                            tint = CorianderGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
-                            text = "GPS: ${formatCoordinates(order.customerLat, order.customerLng)}",
+                            text = when {
+                                order.locationLink.isNotBlank() -> order.locationLink
+                                order.hasLocation -> "GPS: ${formatCoordinates(order.customerLat, order.customerLng)}"
+                                else -> "No location link yet"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = CorianderGreen
+                            color = if (order.locationLink.isNotBlank() || order.hasLocation) CorianderGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    TextButton(onClick = onOpenMap) {
-                        Icon(Icons.Filled.Navigation, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Map", color = CorianderGreen)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isActiveOrder && orderType == OrderType.COD_DELIVERY) {
+                            IconButton(onClick = onEditLocation, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Filled.EditLocationAlt, contentDescription = "Attach Link or Edit Address", tint = SmokedAmber, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (order.locationLink.isNotBlank() || order.hasLocation || order.deliveryAddress.isNotBlank()) {
+                            TextButton(onClick = onOpenMap) {
+                                Icon(Icons.Filled.Navigation, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (order.locationLink.isNotBlank()) "Link" else "Map", color = CorianderGreen)
+                            }
+                        }
                     }
                 }
             }
@@ -328,6 +387,20 @@ private fun StaffOrderActionCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = SmokedAmber
                 )
+            } else if (orderType == OrderType.COD_DELIVERY && isActiveOrder && status != OrderStatus.OUT_FOR_DELIVERY) {
+                OutlinedButton(
+                    onClick = onNotifyAllRiders,
+                    border = BorderStroke(1.dp, CorianderGreen),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (order.riderAlertCount > 0L) "Re-Notify All Riders (Sent ×${order.riderAlertCount})" else "Notify All Available Riders for Pickup",
+                        color = CorianderGreen,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             // Print KOT (Kitchen Only) & Print Full Customer Bill (All Details)

@@ -659,7 +659,8 @@ private fun OakAndSmokeShell(
                 add(NavDest("duty", "Duty", Icons.Filled.EventNote, Icons.Outlined.EventNote))
             }
             if (effectiveRole == UserRoleTier.OWNER || effectiveRole == UserRoleTier.MANAGER) {
-                add(NavDest("owner", "Owner", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings))
+                val adminLabel = if (effectiveRole == UserRoleTier.MANAGER) "Manager" else "Owner"
+                add(NavDest("owner", adminLabel, Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings))
             }
             add(NavDest("profile", "Profile", Icons.Filled.Person, Icons.Outlined.Person, badgeCount = unreadCount))
         }

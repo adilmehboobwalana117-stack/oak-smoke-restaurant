@@ -47,11 +47,11 @@ service cloud.firestore {
     }
 
     function isManagerOrOwner() {
-      return isOwner() || hasRoleGrant(['MANAGER']);
+      return isBootstrapAdmin() || hasRoleGrant(['OWNER', 'MANAGER']);
     }
 
     function isStaffOrAbove() {
-      return isManagerOrOwner() || hasRoleGrant(['STAFF']);
+      return isBootstrapAdmin() || hasRoleGrant(['OWNER', 'MANAGER', 'STAFF']);
     }
 
     function isRider() {
@@ -59,7 +59,7 @@ service cloud.firestore {
     }
 
     function isRiderOrStaff() {
-      return isStaffOrAbove() || isRider();
+      return isBootstrapAdmin() || hasRoleGrant(['OWNER', 'MANAGER', 'STAFF', 'RIDER']);
     }
 
     function isUserBlocked(uid) {
@@ -85,101 +85,72 @@ service cloud.firestore {
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
-    function isValidRestaurantCoreConfig(data) {
-      return data.restaurantName is string && data.restaurantName.size() >= 2 && data.restaurantName.size() <= 100 &&
-        data.currency == 'PKR' &&
-        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
-        data.ownerInitialized is bool &&
-        data.autoPrintDailyReport is bool &&
-        (!('storeOpen' in data) || data.storeOpen is bool) &&
-        (!('storeNoticeBanner' in data) || (data.storeNoticeBanner is string && data.storeNoticeBanner.size() <= 240)) &&
-        isValidTimestamp(data.createdAt) &&
-        isValidTimestamp(data.updatedAt);
+    function isValidRestaurantCoreAndLoyalty() {
+      let d = request.resource.data;
+      return d.restaurantName is string && d.restaurantName.size() >= 2 && d.restaurantName.size() <= 100 &&
+        d.currency == 'PKR' &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        d.ownerInitialized is bool &&
+        d.autoPrintDailyReport is bool &&
+        (!('storeOpen' in d) || d.storeOpen is bool) &&
+        (!('storeNoticeBanner' in d) || (d.storeNoticeBanner is string && d.storeNoticeBanner.size() <= 240)) &&
+        (!('loyaltyEnabled' in d) || d.loyaltyEnabled is bool) &&
+        d.loyaltyEarnPer100Pkr is int && d.loyaltyEarnPer100Pkr >= 0 && d.loyaltyEarnPer100Pkr <= 100 &&
+        d.loyaltyPointValuePkr is int && d.loyaltyPointValuePkr >= 1 && d.loyaltyPointValuePkr <= 500 &&
+        (!('minOrderForLoyaltyPkr' in d) || (d.minOrderForLoyaltyPkr is int && d.minOrderForLoyaltyPkr >= 0)) &&
+        (!('maxLoyaltyRedeemPercent' in d) || (d.maxLoyaltyRedeemPercent is int && d.maxLoyaltyRedeemPercent >= 0 && d.maxLoyaltyRedeemPercent <= 100)) &&
+        (!('staffLoyaltyPerOrder' in d) || (d.staffLoyaltyPerOrder is int && d.staffLoyaltyPerOrder >= 0)) &&
+        (!('globalDiscountEnabled' in d) || d.globalDiscountEnabled is bool) &&
+        (!('globalDiscountPercent' in d) || (d.globalDiscountPercent is int && d.globalDiscountPercent >= 0 && d.globalDiscountPercent <= 90)) &&
+        (!('globalDiscountLabel' in d) || (d.globalDiscountLabel is string && d.globalDiscountLabel.size() <= 60)) &&
+        (!('promoCode' in d) || (d.promoCode is string && d.promoCode.size() <= 32)) &&
+        (!('promoDiscountPercent' in d) || (d.promoDiscountPercent is int && d.promoDiscountPercent >= 0 && d.promoDiscountPercent <= 90)) &&
+        (!('promoMinOrderPkr' in d) || (d.promoMinOrderPkr is int && d.promoMinOrderPkr >= 0)) &&
+        isValidTimestamp(d.createdAt) &&
+        isValidTimestamp(d.updatedAt);
     }
 
-    function isValidRestaurantLoyaltyAndPromoConfig(data) {
-      return (!('loyaltyEnabled' in data) || data.loyaltyEnabled is bool) &&
-        data.loyaltyEarnPer100Pkr is int && data.loyaltyEarnPer100Pkr >= 0 && data.loyaltyEarnPer100Pkr <= 100 &&
-        data.loyaltyPointValuePkr is int && data.loyaltyPointValuePkr >= 1 && data.loyaltyPointValuePkr <= 500 &&
-        (!('minOrderForLoyaltyPkr' in data) || (data.minOrderForLoyaltyPkr is int && data.minOrderForLoyaltyPkr >= 0 && data.minOrderForLoyaltyPkr <= 100000)) &&
-        (!('maxLoyaltyRedeemPercent' in data) || (data.maxLoyaltyRedeemPercent is int && data.maxLoyaltyRedeemPercent >= 0 && data.maxLoyaltyRedeemPercent <= 100)) &&
-        (!('staffLoyaltyPerOrder' in data) || (data.staffLoyaltyPerOrder is int && data.staffLoyaltyPerOrder >= 0 && data.staffLoyaltyPerOrder <= 500)) &&
-        (!('globalDiscountEnabled' in data) || data.globalDiscountEnabled is bool) &&
-        (!('globalDiscountPercent' in data) || (data.globalDiscountPercent is int && data.globalDiscountPercent >= 0 && data.globalDiscountPercent <= 90)) &&
-        (!('globalDiscountLabel' in data) || (data.globalDiscountLabel is string && data.globalDiscountLabel.size() <= 60)) &&
-        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 32)) &&
-        (!('promoDiscountPercent' in data) || (data.promoDiscountPercent is int && data.promoDiscountPercent >= 0 && data.promoDiscountPercent <= 90)) &&
-        (!('promoMinOrderPkr' in data) || (data.promoMinOrderPkr is int && data.promoMinOrderPkr >= 0 && data.promoMinOrderPkr <= 500000));
+    function isValidRestaurantOpsAndApp() {
+      let d = request.resource.data;
+      return (!('codDeliveryEnabled' in d) || d.codDeliveryEnabled is bool) &&
+        (!('tableQrOrderingEnabled' in d) || d.tableQrOrderingEnabled is bool) &&
+        (!('takeawayEnabled' in d) || d.takeawayEnabled is bool) &&
+        (!('reservationsEnabled' in d) || d.reservationsEnabled is bool) &&
+        (!('deliveryFeeEnabled' in d) || d.deliveryFeeEnabled is bool) &&
+        (!('deliveryFeePkr' in d) || (d.deliveryFeePkr is int && d.deliveryFeePkr >= 0)) &&
+        (!('freeDeliveryThresholdPkr' in d) || (d.freeDeliveryThresholdPkr is int && d.freeDeliveryThresholdPkr >= 0)) &&
+        (!('minOrderPkr' in d) || (d.minOrderPkr is int && d.minOrderPkr >= 0)) &&
+        (!('taxLabel' in d) || (d.taxLabel is string && d.taxLabel.size() <= 40)) &&
+        (!('dineInTaxEnabled' in d) || d.dineInTaxEnabled is bool) &&
+        (!('dineInTaxPercent' in d) || (d.dineInTaxPercent is int && d.dineInTaxPercent >= 0 && d.dineInTaxPercent <= 50)) &&
+        (!('dineInServiceChargeEnabled' in d) || d.dineInServiceChargeEnabled is bool) &&
+        (!('serviceChargePercent' in d) || (d.serviceChargePercent is int && d.serviceChargePercent >= 0 && d.serviceChargePercent <= 30)) &&
+        (!('deliveryTaxEnabled' in d) || d.deliveryTaxEnabled is bool) &&
+        (!('deliveryTaxPercent' in d) || (d.deliveryTaxPercent is int && d.deliveryTaxPercent >= 0 && d.deliveryTaxPercent <= 50)) &&
+        (!('takeawayTaxEnabled' in d) || d.takeawayTaxEnabled is bool) &&
+        (!('takeawayTaxPercent' in d) || (d.takeawayTaxPercent is int && d.takeawayTaxPercent >= 0 && d.takeawayTaxPercent <= 50)) &&
+        (!('incomingOrderAlarmEnabled' in d) || d.incomingOrderAlarmEnabled is bool) &&
+        (!('incomingOrderAlarmSeconds' in d) || (d.incomingOrderAlarmSeconds is int && d.incomingOrderAlarmSeconds >= 30 && d.incomingOrderAlarmSeconds <= 600)) &&
+        (!('publicDownloadUrl' in d) || (d.publicDownloadUrl is string && d.publicDownloadUrl.size() <= 300 && (d.publicDownloadUrl == '' || d.publicDownloadUrl.matches('^https://.*')))) &&
+        (!('latestAppVersionCode' in d) || (d.latestAppVersionCode is int && d.latestAppVersionCode >= 1)) &&
+        (!('minSupportedVersionCode' in d) || (d.minSupportedVersionCode is int && d.minSupportedVersionCode >= 1)) &&
+        (!('latestAppVersionName' in d) || (d.latestAppVersionName is string && d.latestAppVersionName.size() <= 32)) &&
+        (!('updateReleaseNotes' in d) || (d.updateReleaseNotes is string && d.updateReleaseNotes.size() <= 300)) &&
+        (!('forceUpdateRequired' in d) || d.forceUpdateRequired is bool) &&
+        (!('restaurantOpenMinutes' in d) || (d.restaurantOpenMinutes is int && d.restaurantOpenMinutes >= 0 && d.restaurantOpenMinutes <= 1439)) &&
+        (!('restaurantCloseMinutes' in d) || (d.restaurantCloseMinutes is int && d.restaurantCloseMinutes >= 0 && d.restaurantCloseMinutes <= 1439)) &&
+        (!('deliveryStartMinutes' in d) || (d.deliveryStartMinutes is int && d.deliveryStartMinutes >= 0 && d.deliveryStartMinutes <= 1439)) &&
+        (!('deliveryEndMinutes' in d) || (d.deliveryEndMinutes is int && d.deliveryEndMinutes >= 0 && d.deliveryEndMinutes <= 1439)) &&
+        (!('deliveryTimeEnforced' in d) || d.deliveryTimeEnforced is bool) &&
+        (!('staffAutoLockEnabled' in d) || d.staffAutoLockEnabled is bool) &&
+        (!('staffAutoLockGraceMinutes' in d) || (d.staffAutoLockGraceMinutes is int && d.staffAutoLockGraceMinutes >= 0 && d.staffAutoLockGraceMinutes <= 360)) &&
+        (!('staffRequireOwnerTimePermission' in d) || d.staffRequireOwnerTimePermission is bool);
     }
 
-    function isValidRestaurantOrderAndTaxConfig(data) {
-      return (!('codDeliveryEnabled' in data) || data.codDeliveryEnabled is bool) &&
-        (!('tableQrOrderingEnabled' in data) || data.tableQrOrderingEnabled is bool) &&
-        (!('takeawayEnabled' in data) || data.takeawayEnabled is bool) &&
-        (!('reservationsEnabled' in data) || data.reservationsEnabled is bool) &&
-        (!('deliveryFeeEnabled' in data) || data.deliveryFeeEnabled is bool) &&
-        (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is int && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
-        (!('freeDeliveryThresholdPkr' in data) || (data.freeDeliveryThresholdPkr is int && data.freeDeliveryThresholdPkr >= 0 && data.freeDeliveryThresholdPkr <= 500000)) &&
-        (!('minOrderPkr' in data) || (data.minOrderPkr is int && data.minOrderPkr >= 0 && data.minOrderPkr <= 100000)) &&
-        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 40)) &&
-        (!('dineInTaxEnabled' in data) || data.dineInTaxEnabled is bool) &&
-        (!('dineInTaxPercent' in data) || (data.dineInTaxPercent is int && data.dineInTaxPercent >= 0 && data.dineInTaxPercent <= 50)) &&
-        (!('dineInServiceChargeEnabled' in data) || data.dineInServiceChargeEnabled is bool) &&
-        (!('serviceChargePercent' in data) || (data.serviceChargePercent is int && data.serviceChargePercent >= 0 && data.serviceChargePercent <= 30)) &&
-        (!('deliveryTaxEnabled' in data) || data.deliveryTaxEnabled is bool) &&
-        (!('deliveryTaxPercent' in data) || (data.deliveryTaxPercent is int && data.deliveryTaxPercent >= 0 && data.deliveryTaxPercent <= 50)) &&
-        (!('takeawayTaxEnabled' in data) || data.takeawayTaxEnabled is bool) &&
-        (!('takeawayTaxPercent' in data) || (data.takeawayTaxPercent is int && data.takeawayTaxPercent >= 0 && data.takeawayTaxPercent <= 50));
-    }
-
-    function isValidRestaurantAppAndHoursConfig(data) {
-      return (!('incomingOrderAlarmEnabled' in data) || data.incomingOrderAlarmEnabled is bool) &&
-        (!('incomingOrderAlarmSeconds' in data) || (data.incomingOrderAlarmSeconds is int && data.incomingOrderAlarmSeconds >= 30 && data.incomingOrderAlarmSeconds <= 600)) &&
-        (!('publicDownloadUrl' in data) || (data.publicDownloadUrl is string && data.publicDownloadUrl.size() <= 300 && (data.publicDownloadUrl == '' || data.publicDownloadUrl.matches('^https://.*')))) &&
-        (!('latestAppVersionCode' in data) || (data.latestAppVersionCode is int && data.latestAppVersionCode >= 1 && data.latestAppVersionCode <= 1000000)) &&
-        (!('minSupportedVersionCode' in data) || (data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= 1000000)) &&
-        (!('latestAppVersionName' in data) || (data.latestAppVersionName is string && data.latestAppVersionName.size() <= 32)) &&
-        (!('updateReleaseNotes' in data) || (data.updateReleaseNotes is string && data.updateReleaseNotes.size() <= 300)) &&
-        (!('forceUpdateRequired' in data) || data.forceUpdateRequired is bool) &&
-        (!('restaurantOpenMinutes' in data) || (data.restaurantOpenMinutes is int && data.restaurantOpenMinutes >= 0 && data.restaurantOpenMinutes <= 1439)) &&
-        (!('restaurantCloseMinutes' in data) || (data.restaurantCloseMinutes is int && data.restaurantCloseMinutes >= 0 && data.restaurantCloseMinutes <= 1439)) &&
-        (!('deliveryStartMinutes' in data) || (data.deliveryStartMinutes is int && data.deliveryStartMinutes >= 0 && data.deliveryStartMinutes <= 1439)) &&
-        (!('deliveryEndMinutes' in data) || (data.deliveryEndMinutes is int && data.deliveryEndMinutes >= 0 && data.deliveryEndMinutes <= 1439)) &&
-        (!('deliveryTimeEnforced' in data) || data.deliveryTimeEnforced is bool) &&
-        (!('staffAutoLockEnabled' in data) || data.staffAutoLockEnabled is bool) &&
-        (!('staffAutoLockGraceMinutes' in data) || (data.staffAutoLockGraceMinutes is int && data.staffAutoLockGraceMinutes >= 0 && data.staffAutoLockGraceMinutes <= 360)) &&
-        (!('staffRequireOwnerTimePermission' in data) || data.staffRequireOwnerTimePermission is bool);
-    }
-
-    function isValidRestaurantConfig(data) {
-      return data.keys().hasAll([
-          'restaurantName', 'currency', 'ownerUid', 'ownerInitialized',
-          'autoPrintDailyReport', 'loyaltyEarnPer100Pkr', 'loyaltyPointValuePkr',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'restaurantName', 'currency', 'ownerUid', 'ownerInitialized',
-          'autoPrintDailyReport', 'loyaltyEnabled', 'loyaltyEarnPer100Pkr', 'loyaltyPointValuePkr',
-          'minOrderForLoyaltyPkr', 'maxLoyaltyRedeemPercent', 'staffLoyaltyPerOrder',
-          'globalDiscountEnabled', 'globalDiscountPercent', 'globalDiscountLabel',
-          'promoCode', 'promoDiscountPercent', 'promoMinOrderPkr',
-          'storeOpen', 'storeNoticeBanner', 'codDeliveryEnabled', 'tableQrOrderingEnabled',
-          'takeawayEnabled', 'reservationsEnabled', 'deliveryFeeEnabled', 'deliveryFeePkr', 'freeDeliveryThresholdPkr',
-          'minOrderPkr', 'taxLabel', 'dineInTaxEnabled', 'dineInTaxPercent', 'dineInServiceChargeEnabled',
-          'serviceChargePercent', 'deliveryTaxEnabled', 'deliveryTaxPercent',
-          'takeawayTaxEnabled', 'takeawayTaxPercent',
-          'incomingOrderAlarmEnabled', 'incomingOrderAlarmSeconds',
-          'publicDownloadUrl', 'latestAppVersionCode', 'minSupportedVersionCode',
-          'latestAppVersionName', 'updateReleaseNotes', 'forceUpdateRequired',
-          'restaurantOpenMinutes', 'restaurantCloseMinutes',
-          'deliveryStartMinutes', 'deliveryEndMinutes', 'deliveryTimeEnforced',
-          'staffAutoLockEnabled', 'staffAutoLockGraceMinutes', 'staffRequireOwnerTimePermission',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidRestaurantCoreConfig(data) &&
-        isValidRestaurantLoyaltyAndPromoConfig(data) &&
-        isValidRestaurantOrderAndTaxConfig(data) &&
-        isValidRestaurantAppAndHoursConfig(data);
+    function isValidRestaurantConfig() {
+      return request.resource.data.keys().size() <= 54 &&
+        isValidRestaurantCoreAndLoyalty() &&
+        isValidRestaurantOpsAndApp();
     }
 
     function isValidRoleGrant(data) {
@@ -247,7 +218,7 @@ service cloud.firestore {
         data.pricePkr is int && data.pricePkr >= 50 && data.pricePkr <= 250000 &&
         (!('varietiesDetail' in data) || (data.varietiesDetail is string && data.varietiesDetail.size() <= 600)) &&
         data.imageKey is string && data.imageKey.size() <= 60 &&
-        (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 220000)) &&
+        (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 750000)) &&
         data.dailySpecial is bool &&
         data.available is bool &&
         data.spiceLevel in ['MILD', 'MEDIUM', 'SPICY'] &&
@@ -256,60 +227,81 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidOrder(data) {
-      return data.keys().hasAll([
-          'orderNumber', 'userId', 'customerName', 'customerPhone', 'deliveryAddress',
-          'itemsSummary', 'itemCount', 'subtotalPkr', 'loyaltyPointsRedeemed',
-          'discountPkr', 'totalPkr', 'paymentMethod', 'status', 'handledByStaffId',
-          'notes', 'dateKey', 'monthKey', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'orderNumber', 'userId', 'customerName', 'customerPhone', 'deliveryAddress',
-          'customerLat', 'customerLng', 'locationLabel', 'hasLocation',
-          'assignedRiderId', 'assignedRiderName', 'assignedRiderPhone',
-          'orderType', 'tableLabel', 'itemsSummary', 'itemsDetail', 'itemCount',
-          'subtotalPkr', 'loyaltyPointsRedeemed', 'discountPkr', 'discountLabel', 'promoCode',
-          'deliveryFeePkr', 'serviceChargePercent', 'serviceChargePkr', 'taxLabel', 'taxPercent', 'taxPkr', 'totalPkr',
-          'paymentMethod', 'status', 'handledByStaffId', 'notes', 'dateKey',
-          'monthKey', 'createdAt', 'updatedAt'
-        ]) &&
-        data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 32 &&
-        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-        data.customerPhone is string && data.customerPhone.size() <= 30 &&
-        data.deliveryAddress is string && data.deliveryAddress.size() <= 240 &&
-        (!('customerLat' in data) || (data.customerLat is number && data.customerLat >= -90 && data.customerLat <= 90)) &&
-        (!('customerLng' in data) || (data.customerLng is number && data.customerLng >= -180 && data.customerLng <= 180)) &&
-        (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 200)) &&
-        (!('hasLocation' in data) || data.hasLocation is bool) &&
-        (!('assignedRiderId' in data) || (data.assignedRiderId is string && data.assignedRiderId.size() <= 32)) &&
-        (!('assignedRiderName' in data) || (data.assignedRiderName is string && data.assignedRiderName.size() <= 80)) &&
-        (!('assignedRiderPhone' in data) || (data.assignedRiderPhone is string && data.assignedRiderPhone.size() <= 30)) &&
-        (!('orderType' in data) || data.orderType in ['COD_DELIVERY', 'DINE_IN', 'TAKEAWAY']) &&
-        (!('tableLabel' in data) || (data.tableLabel is string && data.tableLabel.size() <= 40)) &&
-        data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 1000 &&
-        (!('itemsDetail' in data) || (data.itemsDetail is string && data.itemsDetail.size() <= 2000)) &&
-        data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
-        data.subtotalPkr is int && data.subtotalPkr >= 50 && data.subtotalPkr <= 1000000 &&
-        data.loyaltyPointsRedeemed is int && data.loyaltyPointsRedeemed >= 0 && data.loyaltyPointsRedeemed <= 100000 &&
-        data.discountPkr is int && data.discountPkr >= 0 && data.discountPkr <= data.subtotalPkr &&
-        (!('discountLabel' in data) || (data.discountLabel is string && data.discountLabel.size() <= 120)) &&
-        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 32)) &&
-        (!('deliveryFeePkr' in data) || (data.deliveryFeePkr is int && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 50000)) &&
-        (!('serviceChargePercent' in data) || (data.serviceChargePercent is int && data.serviceChargePercent >= 0 && data.serviceChargePercent <= 30)) &&
-        (!('serviceChargePkr' in data) || (data.serviceChargePkr is int && data.serviceChargePkr >= 0 && data.serviceChargePkr <= 200000)) &&
-        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 40)) &&
-        (!('taxPercent' in data) || (data.taxPercent is int && data.taxPercent >= 0 && data.taxPercent <= 50)) &&
-        (!('taxPkr' in data) || (data.taxPkr is int && data.taxPkr >= 0 && data.taxPkr <= 500000)) &&
-        data.totalPkr is int && data.totalPkr >= 0 && data.totalPkr <= 1500000 &&
-        data.paymentMethod in ['COD', 'CASH_COUNTER'] &&
-        data.status in ['PLACED', 'CONFIRMED', 'GRILLING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'] &&
-        data.handledByStaffId is string && data.handledByStaffId.size() <= 32 &&
-        data.notes is string && data.notes.size() <= 300 &&
-        data.dateKey is string && data.dateKey.size() == 10 &&
-        data.monthKey is string && data.monthKey.size() == 7 &&
-        isValidTimestamp(data.createdAt) &&
-        isValidTimestamp(data.updatedAt);
+    function isValidOrderCoreAndMeta() {
+      let d = request.resource.data;
+      return d.orderNumber is string && d.orderNumber.size() >= 3 && d.orderNumber.size() <= 32 &&
+        d.userId is string && d.userId.size() >= 1 && d.userId.size() <= 128 &&
+        d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 80 &&
+        d.customerPhone is string && d.customerPhone.size() <= 30 &&
+        d.deliveryAddress is string && d.deliveryAddress.size() <= 240 &&
+        d.itemsSummary is string && d.itemsSummary.size() >= 2 && d.itemsSummary.size() <= 1000 &&
+        (!('itemsDetail' in d) || (d.itemsDetail is string && d.itemsDetail.size() <= 2000)) &&
+        d.paymentMethod in ['COD', 'CASH_COUNTER'] &&
+        d.status in ['PLACED', 'CONFIRMED', 'GRILLING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'] &&
+        d.handledByStaffId is string && d.handledByStaffId.size() <= 32 &&
+        d.notes is string && d.notes.size() <= 300 &&
+        d.dateKey is string && d.dateKey.size() == 10 &&
+        d.monthKey is string && d.monthKey.size() == 7 &&
+        isValidTimestamp(d.createdAt) &&
+        isValidTimestamp(d.updatedAt) &&
+        (!('customerLat' in d) || (d.customerLat is number && d.customerLat >= -90 && d.customerLat <= 90)) &&
+        (!('customerLng' in d) || (d.customerLng is number && d.customerLng >= -180 && d.customerLng <= 180)) &&
+        (!('locationLabel' in d) || (d.locationLabel is string && d.locationLabel.size() <= 200)) &&
+        (!('locationLink' in d) || (d.locationLink is string && d.locationLink.size() <= 500 && (d.locationLink == '' || d.locationLink.matches('^https?://.*')))) &&
+        (!('hasLocation' in d) || d.hasLocation is bool) &&
+        (!('riderAlertRequested' in d) || d.riderAlertRequested is bool) &&
+        (!('riderAlertCount' in d) || (d.riderAlertCount is int && d.riderAlertCount >= 0)) &&
+        (!('assignedRiderId' in d) || (d.assignedRiderId is string && d.assignedRiderId.size() <= 32)) &&
+        (!('assignedRiderName' in d) || (d.assignedRiderName is string && d.assignedRiderName.size() <= 80)) &&
+        (!('assignedRiderPhone' in d) || (d.assignedRiderPhone is string && d.assignedRiderPhone.size() <= 30)) &&
+        (!('orderType' in d) || d.orderType in ['COD_DELIVERY', 'DINE_IN', 'TAKEAWAY']) &&
+        (!('orderChannel' in d) || d.orderChannel in ['APP', 'CALL', 'WHATSAPP', 'COUNTER']) &&
+        (!('tableLabel' in d) || (d.tableLabel is string && d.tableLabel.size() <= 40));
+    }
+
+    function isValidOrderMoney() {
+      let d = request.resource.data;
+      return d.itemCount is int && d.itemCount >= 1 && d.itemCount <= 100 &&
+        d.subtotalPkr is int && d.subtotalPkr >= 50 &&
+        d.loyaltyPointsRedeemed is int && d.loyaltyPointsRedeemed >= 0 &&
+        d.discountPkr is int && d.discountPkr >= 0 && d.discountPkr <= d.subtotalPkr &&
+        (!('discountLabel' in d) || (d.discountLabel is string && d.discountLabel.size() <= 120)) &&
+        (!('promoCode' in d) || (d.promoCode is string && d.promoCode.size() <= 32)) &&
+        (!('deliveryFeePkr' in d) || (d.deliveryFeePkr is int && d.deliveryFeePkr >= 0)) &&
+        (!('serviceChargePercent' in d) || (d.serviceChargePercent is int && d.serviceChargePercent >= 0 && d.serviceChargePercent <= 30)) &&
+        (!('serviceChargePkr' in d) || (d.serviceChargePkr is int && d.serviceChargePkr >= 0)) &&
+        (!('taxLabel' in d) || (d.taxLabel is string && d.taxLabel.size() <= 40)) &&
+        (!('taxPercent' in d) || (d.taxPercent is int && d.taxPercent >= 0 && d.taxPercent <= 50)) &&
+        (!('taxPkr' in d) || (d.taxPkr is int && d.taxPkr >= 0)) &&
+        d.totalPkr is int && d.totalPkr >= 0;
+    }
+
+    function isValidOrder() {
+      return request.resource.data.keys().size() <= 41 &&
+        isValidOrderCoreAndMeta() &&
+        isValidOrderMoney();
+    }
+
+    function isValidOrderStaffPatch() {
+      let d = request.resource.data;
+      return d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 80 &&
+        d.customerPhone is string && d.customerPhone.size() <= 30 &&
+        d.deliveryAddress is string && d.deliveryAddress.size() <= 240 &&
+        d.status in ['PLACED', 'CONFIRMED', 'GRILLING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'] &&
+        d.handledByStaffId is string && d.handledByStaffId.size() <= 32 &&
+        d.notes is string && d.notes.size() <= 300 &&
+        (!('customerLat' in d) || (d.customerLat is number && d.customerLat >= -90 && d.customerLat <= 90)) &&
+        (!('customerLng' in d) || (d.customerLng is number && d.customerLng >= -180 && d.customerLng <= 180)) &&
+        (!('locationLabel' in d) || (d.locationLabel is string && d.locationLabel.size() <= 200)) &&
+        (!('locationLink' in d) || (d.locationLink is string && d.locationLink.size() <= 500 && (d.locationLink == '' || d.locationLink.matches('^https?://.*')))) &&
+        (!('hasLocation' in d) || d.hasLocation is bool) &&
+        (!('riderAlertRequested' in d) || d.riderAlertRequested is bool) &&
+        (!('riderAlertCount' in d) || (d.riderAlertCount is int && d.riderAlertCount >= 0)) &&
+        (!('assignedRiderId' in d) || (d.assignedRiderId is string && d.assignedRiderId.size() <= 32)) &&
+        (!('assignedRiderName' in d) || (d.assignedRiderName is string && d.assignedRiderName.size() <= 80)) &&
+        (!('assignedRiderPhone' in d) || (d.assignedRiderPhone is string && d.assignedRiderPhone.size() <= 30)) &&
+        (!('orderChannel' in d) || d.orderChannel in ['APP', 'CALL', 'WHATSAPP', 'COUNTER']) &&
+        isValidTimestamp(d.updatedAt);
     }
 
     function isValidReservation(data) {
@@ -407,21 +399,55 @@ service cloud.firestore {
           'notes', 'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'title', 'category', 'amountPkr', 'vendorName', 'vendorPhone',
-          'invoiceNumber', 'paymentStatus', 'dateKey', 'monthKey',
-          'notes', 'recordedByUid', 'createdAt', 'updatedAt'
+          'title', 'category', 'amountPkr', 'vendorId', 'vendorName', 'vendorPhone',
+          'vendorAddress', 'vendorBankDetails', 'invoiceNumber',
+          'paymentMethod', 'paymentStatus', 'paymentDescription', 'paymentReference',
+          'dateKey', 'monthKey', 'notes', 'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
         data.category in ['INGREDIENTS', 'CHARCOAL_FUEL', 'UTILITIES', 'SALARIES', 'MAINTENANCE', 'OTHER'] &&
         data.amountPkr is int && data.amountPkr >= 1 && data.amountPkr <= 10000000 &&
+        (!('vendorId' in data) || (data.vendorId is string && data.vendorId.size() <= 128)) &&
         (!('vendorName' in data) || (data.vendorName is string && data.vendorName.size() <= 100)) &&
         (!('vendorPhone' in data) || (data.vendorPhone is string && data.vendorPhone.size() <= 30)) &&
+        (!('vendorAddress' in data) || (data.vendorAddress is string && data.vendorAddress.size() <= 200)) &&
+        (!('vendorBankDetails' in data) || (data.vendorBankDetails is string && data.vendorBankDetails.size() <= 240)) &&
         (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 40)) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'EASYPAISA', 'JAZZCASH', 'RAAST', 'CHEQUE', 'CREDIT_ACCOUNT']) &&
         (!('paymentStatus' in data) || data.paymentStatus in ['PAID', 'CREDIT', 'PARTIAL']) &&
+        (!('paymentDescription' in data) || (data.paymentDescription is string && data.paymentDescription.size() <= 300)) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80)) &&
         data.dateKey is string && data.dateKey.size() == 10 &&
         data.monthKey is string && data.monthKey.size() == 7 &&
         data.notes is string && data.notes.size() <= 300 &&
         data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll([
+          'vendorName', 'businessCategory', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'vendorName', 'businessCategory', 'contactPerson', 'phone', 'address',
+          'bankName', 'accountTitle', 'accountNumber', 'iban', 'mobileWalletNumber',
+          'defaultPaymentMethod', 'notes', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.vendorName is string && data.vendorName.size() >= 2 && data.vendorName.size() <= 80 &&
+        data.businessCategory in ['INGREDIENTS', 'CHARCOAL_FUEL', 'UTILITIES', 'SALARIES', 'MAINTENANCE', 'OTHER'] &&
+        (!('contactPerson' in data) || (data.contactPerson is string && data.contactPerson.size() <= 80)) &&
+        data.phone is string && data.phone.size() <= 30 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 80)) &&
+        (!('accountTitle' in data) || (data.accountTitle is string && data.accountTitle.size() <= 80)) &&
+        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 40)) &&
+        (!('iban' in data) || (data.iban is string && data.iban.size() <= 40)) &&
+        (!('mobileWalletNumber' in data) || (data.mobileWalletNumber is string && data.mobileWalletNumber.size() <= 30)) &&
+        (!('defaultPaymentMethod' in data) || data.defaultPaymentMethod in ['CASH', 'BANK_TRANSFER', 'EASYPAISA', 'JAZZCASH', 'RAAST', 'CHEQUE', 'CREDIT_ACCOUNT']) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.active is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -492,7 +518,7 @@ service cloud.firestore {
         data.code is string && data.code.size() >= 2 && data.code.size() <= 40 && data.code.matches('^[A-Z0-9_]+$') &&
         data.displayLabel is string && data.displayLabel.size() >= 2 && data.displayLabel.size() <= 40 &&
         data.displayOrder is int && data.displayOrder >= 0 && data.displayOrder <= 500 &&
-        (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 220000)) &&
+        (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 750000)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -583,23 +609,25 @@ service cloud.firestore {
           !exists(/databases/$(database)/documents/restaurantConfig/oak_and_smoke) &&
           request.resource.data.ownerUid == request.auth.uid
         )) &&
-        isValidRestaurantConfig(request.resource.data);
+        isValidRestaurantConfig();
       allow update: if isSignedIn() &&
         configId == 'oak_and_smoke' &&
+        isOwner() &&
         request.resource.data.createdAt == resource.data.createdAt &&
-        (
-          isOwner() ||
-          (hasRoleGrant(['MANAGER']) &&
-            request.resource.data.ownerUid == resource.data.ownerUid &&
-            request.resource.data.ownerInitialized == resource.data.ownerInitialized &&
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-              'taxLabel', 'dineInTaxEnabled', 'dineInTaxPercent', 'dineInServiceChargeEnabled',
-              'deliveryFeeEnabled', 'deliveryTaxEnabled', 'deliveryTaxPercent',
-              'takeawayTaxEnabled', 'takeawayTaxPercent',
-              'staffAutoLockEnabled', 'staffAutoLockGraceMinutes', 'staffRequireOwnerTimePermission'
-            ]))
-        ) &&
-        isValidRestaurantConfig(request.resource.data);
+        isValidRestaurantConfig();
+      allow update: if isSignedIn() &&
+        configId == 'oak_and_smoke' &&
+        hasRoleGrant(['MANAGER']) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.ownerInitialized == resource.data.ownerInitialized &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'taxLabel', 'dineInTaxEnabled', 'dineInTaxPercent', 'dineInServiceChargeEnabled',
+          'deliveryFeeEnabled', 'deliveryTaxEnabled', 'deliveryTaxPercent',
+          'takeawayTaxEnabled', 'takeawayTaxPercent',
+          'staffAutoLockEnabled', 'staffAutoLockGraceMinutes', 'staffRequireOwnerTimePermission'
+        ]) &&
+        isValidRestaurantConfig();
       allow delete: if false;
     }
 
@@ -697,44 +725,72 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isRiderOrStaff());
       allow create: if isSignedIn() &&
         isValidId(orderId) &&
-        incoming().userId == request.auth.uid &&
-        (isOwner() || !isUserBlocked(request.auth.uid)) &&
-        isValidOrder(incoming()) &&
+        request.resource.data.userId == request.auth.uid &&
+        !isUserBlocked(request.auth.uid) &&
+        request.resource.data.status == 'PLACED' &&
         (
-          (incoming().status == 'PLACED' &&
-            incoming().paymentMethod == 'COD' &&
-            incoming().customerPhone.size() >= 7 &&
-            incoming().deliveryAddress.size() >= 4 &&
-            'hasLocation' in incoming() && incoming().hasLocation == true &&
-            'customerLat' in incoming() && 'customerLng' in incoming()) ||
-          (incoming().status == 'PLACED' &&
-            'orderType' in incoming() && incoming().orderType == 'DINE_IN' &&
-            'tableLabel' in incoming() && incoming().tableLabel.size() >= 2 &&
-            incoming().paymentMethod == 'CASH_COUNTER') ||
-          (isStaffOrAbove() &&
-            incoming().status in ['PLACED', 'CONFIRMED', 'GRILLING'] &&
-            incoming().paymentMethod in ['COD', 'CASH_COUNTER'])
-        );
+          (request.resource.data.paymentMethod == 'COD' &&
+            request.resource.data.customerPhone.size() >= 7 &&
+            request.resource.data.deliveryAddress.size() >= 4 &&
+            'hasLocation' in request.resource.data && request.resource.data.hasLocation == true &&
+            'customerLat' in request.resource.data && 'customerLng' in request.resource.data) ||
+          (request.resource.data.paymentMethod == 'CASH_COUNTER' &&
+            'orderType' in request.resource.data && request.resource.data.orderType == 'DINE_IN' &&
+            'tableLabel' in request.resource.data && request.resource.data.tableLabel.size() >= 2)
+        ) &&
+        isValidOrder();
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        request.resource.data.userId == request.auth.uid &&
+        isStaffOrAbove() &&
+        (isOwner() || !isUserBlocked(request.auth.uid)) &&
+        request.resource.data.status in ['PLACED', 'CONFIRMED', 'GRILLING', 'READY'] &&
+        request.resource.data.paymentMethod in ['COD', 'CASH_COUNTER'] &&
+        isValidOrder();
       allow update: if isSignedIn() &&
         isValidId(orderId) &&
-        isValidOrder(incoming()) &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
+        isOwner() &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidOrder();
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        isStaffOrAbove() &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.status != 'DELIVERED' &&
+        resource.data.status != 'CANCELLED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'handledByStaffId', 'assignedRiderId', 'assignedRiderName', 'assignedRiderPhone',
+          'customerName', 'customerPhone', 'deliveryAddress', 'locationLink', 'customerLat', 'customerLng',
+          'locationLabel', 'hasLocation', 'orderChannel', 'riderAlertRequested', 'riderAlertCount', 'notes', 'updatedAt'
+        ]) &&
+        isValidOrderStaffPatch();
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        isRider() &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
         (
-          isOwner() ||
-          (isStaffOrAbove() &&
-            existing().status != 'DELIVERED' &&
-            existing().status != 'CANCELLED' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledByStaffId', 'assignedRiderId', 'assignedRiderName', 'assignedRiderPhone', 'updatedAt'])) ||
-          (isRider() &&
-            existing().status in ['READY', 'OUT_FOR_DELIVERY'] &&
-            incoming().status in ['OUT_FOR_DELIVERY', 'DELIVERED'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledByStaffId', 'assignedRiderId', 'assignedRiderName', 'assignedRiderPhone', 'updatedAt'])) ||
-          (existing().userId == request.auth.uid &&
-            existing().status == 'PLACED' &&
-            incoming().status == 'CANCELLED' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
-        );
+          resource.data.status in ['READY', 'OUT_FOR_DELIVERY'] ||
+          (resource.data.get('riderAlertRequested', false) == true &&
+            resource.data.status in ['PLACED', 'CONFIRMED', 'GRILLING'])
+        ) &&
+        request.resource.data.status in ['OUT_FOR_DELIVERY', 'DELIVERED'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'handledByStaffId', 'assignedRiderId', 'assignedRiderName', 'assignedRiderPhone', 'updatedAt'
+        ]) &&
+        request.resource.data.handledByStaffId is string && request.resource.data.handledByStaffId.size() <= 32 &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        resource.data.status == 'PLACED' &&
+        request.resource.data.status == 'CANCELLED' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        isValidTimestamp(request.resource.data.updatedAt);
       allow delete: if isSignedIn() && isValidId(orderId) && isOwner();
     }
 
@@ -830,6 +886,23 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         isManagerOrOwner();
       allow delete: if isSignedIn() && isValidId(expenseId) && isOwner();
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isSignedIn() && isValidId(vendorId) && isManagerOrOwner();
+      allow list: if isManagerOrOwner();
+      allow create: if isSignedIn() &&
+        isValidId(vendorId) &&
+        incoming().createdByUid == request.auth.uid &&
+        isValidVendor(incoming()) &&
+        isManagerOrOwner();
+      allow update: if isSignedIn() &&
+        isValidId(vendorId) &&
+        isValidVendor(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        isManagerOrOwner();
+      allow delete: if isSignedIn() && isValidId(vendorId) && isOwner();
     }
 
     match /feedback/{feedbackId} {

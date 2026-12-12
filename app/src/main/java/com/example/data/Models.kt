@@ -59,6 +59,18 @@ enum class OrderType(val displayLabel: String) {
     }
 }
 
+enum class OrderChannel(val displayLabel: String, val badgeLabel: String) {
+    APP("Online App", "APP"),
+    CALL("Phone Call", "CALL"),
+    WHATSAPP("WhatsApp", "WHATSAPP"),
+    COUNTER("Counter POS", "COUNTER");
+
+    companion object {
+        fun fromRaw(raw: String?): OrderChannel =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: APP
+    }
+}
+
 enum class OrderStatus(val displayLabel: String, val stepIndex: Int) {
     PLACED("Order Placed", 0),
     CONFIRMED("Confirmed", 1),
@@ -155,6 +167,21 @@ enum class ExpensePaymentStatus(val displayLabel: String) {
     companion object {
         fun fromRaw(raw: String?): ExpensePaymentStatus =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PAID
+    }
+}
+
+enum class VendorPaymentMethod(val displayLabel: String) {
+    CASH("Cash"),
+    BANK_TRANSFER("Bank Transfer"),
+    EASYPAISA("EasyPaisa"),
+    JAZZCASH("JazzCash"),
+    RAAST("Raast"),
+    CHEQUE("Cheque"),
+    CREDIT_ACCOUNT("Vendor Credit");
+
+    companion object {
+        fun fromRaw(raw: String?): VendorPaymentMethod =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CASH
     }
 }
 
@@ -392,6 +419,7 @@ data class OrderRecord(
     val orderNumber: String = "",
     val userId: String = "",
     val orderType: String = "COD_DELIVERY",
+    val orderChannel: String = "APP",
     val tableLabel: String = "",
     val customerName: String = "",
     val customerPhone: String = "",
@@ -420,7 +448,10 @@ data class OrderRecord(
     val customerLat: Double = 0.0,
     val customerLng: Double = 0.0,
     val locationLabel: String = "",
+    val locationLink: String = "",
     val hasLocation: Boolean = false,
+    val riderAlertRequested: Boolean = false,
+    val riderAlertCount: Long = 0L,
     val assignedRiderId: String = "",
     val assignedRiderName: String = "",
     val assignedRiderPhone: String = "",
@@ -528,15 +559,51 @@ fun isValidPakistaniCnic(raw: String): Boolean {
 
 @Keep
 @IgnoreExtraProperties
+data class PermanentVendor(
+    @DocumentId val id: String = "",
+    val vendorName: String = "",
+    val businessCategory: String = "INGREDIENTS",
+    val contactPerson: String = "",
+    val phone: String = "",
+    val address: String = "",
+    val bankName: String = "",
+    val accountTitle: String = "",
+    val accountNumber: String = "",
+    val iban: String = "",
+    val mobileWalletNumber: String = "",
+    val defaultPaymentMethod: String = "CASH",
+    val notes: String = "",
+    val active: Boolean = true,
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun formattedBankSummary(): String = buildList {
+        if (bankName.isNotBlank()) add(bankName.trim())
+        if (accountTitle.isNotBlank()) add("Title: ${accountTitle.trim()}")
+        if (accountNumber.isNotBlank()) add("A/C: ${accountNumber.trim()}")
+        if (iban.isNotBlank()) add("IBAN: ${iban.trim()}")
+        if (mobileWalletNumber.isNotBlank()) add("Wallet: ${mobileWalletNumber.trim()}")
+    }.joinToString(" · ").take(240)
+}
+
+@Keep
+@IgnoreExtraProperties
 data class ExpenseEntry(
     @DocumentId val id: String = "",
     val title: String = "",
     val category: String = "INGREDIENTS",
     val amountPkr: Long = 0L,
+    val vendorId: String = "",
     val vendorName: String = "",
     val vendorPhone: String = "",
+    val vendorAddress: String = "",
+    val vendorBankDetails: String = "",
     val invoiceNumber: String = "",
+    val paymentMethod: String = "CASH",
     val paymentStatus: String = "PAID",
+    val paymentDescription: String = "",
+    val paymentReference: String = "",
     val dateKey: String = "",
     val monthKey: String = "",
     val notes: String = "",

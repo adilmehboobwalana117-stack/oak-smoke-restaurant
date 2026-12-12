@@ -73,12 +73,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.clickable
 import com.example.data.DishVariety
 import com.example.data.ExpenseCategory
+import com.example.data.ExpenseEntry
 import com.example.data.ExpensePaymentStatus
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
 import com.example.data.OrderType
+import com.example.data.PermanentVendor
 import com.example.data.SpiceLevel
 import com.example.data.UserRoleTier
 import com.example.data.defaultFourVarietiesForCategory
@@ -90,15 +96,22 @@ import com.example.services.FinancialReportService
 import com.example.services.OrderPrintService
 import com.example.services.ReportPeriod
 import androidx.compose.ui.draw.clip
+import com.example.ui.components.AddEditPermanentVendorDialog
 import com.example.ui.components.AdminAlarmControlStrip
 import com.example.ui.components.AnimatedPrimaryButton
 import com.example.ui.components.BluetoothPrinterDialog
 import com.example.ui.components.CategoryPhotoThumb
+import com.example.ui.components.DailyExpensesPaymentMethodCard
 import com.example.ui.components.DishPhotoImage
+import com.example.ui.components.DishPictureAttachmentCard
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExpenseEntryReportCard
 import com.example.ui.components.KpiMetricCard
+import com.example.ui.components.LogDailyExpenseWithVendorDialog
 import com.example.ui.components.MonthlyTrendChartCard
+import com.example.ui.components.PermanentVendorsDirectoryCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettleVendorExpenseDialog
 import com.example.ui.components.SmokedCard
 import com.example.ui.components.StaffPhotoUploadTile
 import com.example.ui.components.StatusPill
@@ -121,7 +134,7 @@ fun OwnerDashboardScreen(viewModel: RestaurantViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf(
-        "KPIs & Reports",
+        "Reports & Expenses",
         "App Control",
         "Duty (1M)",
         "Riders",
@@ -182,6 +195,7 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     val monthlyReport by viewModel.monthlyReport.collectAsStateWithLifecycle()
     val monthlyTrends by viewModel.monthlyTrends.collectAsStateWithLifecycle()
     val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val permanentVendors by viewModel.permanentVendors.collectAsStateWithLifecycle()
     val allOrders by viewModel.allOrders.collectAsStateWithLifecycle()
     val inventory by viewModel.inventoryItems.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
@@ -189,11 +203,19 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     val savedPrinter by viewModel.savedThermalPrinter.collectAsStateWithLifecycle()
 
     var selectedPeriod by remember { mutableStateOf(ReportPeriod.DAILY) }
+    var showAllTimeExpenses by remember { mutableStateOf(false) }
     var showAddExpenseDialog by remember { mutableStateOf(false) }
+    var preselectedVendorForExpense by remember { mutableStateOf<PermanentVendor?>(null) }
+    var showAddVendorDialog by remember { mutableStateOf(false) }
+    var editingVendor by remember { mutableStateOf<PermanentVendor?>(null) }
+    var deletingVendor by remember { mutableStateOf<PermanentVendor?>(null) }
+    var settlingExpense by remember { mutableStateOf<ExpenseEntry?>(null) }
     var showPrinterDialog by remember { mutableStateOf(false) }
 
     val activeReport = if (selectedPeriod == ReportPeriod.DAILY) dailyReport else monthlyReport
+    val displayedExpenses = if (showAllTimeExpenses) expenses else activeReport.filteredExpenses
     val lowStockCount = inventory.count { it.isLowStock() }
+    val roleLabel = if (effectiveRole == UserRoleTier.MANAGER) "Manager" else "Owner"
 
     val pdfExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
@@ -232,8 +254,8 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     ) {
         item {
             SectionHeader(
-                title = "Oak & Smoke Analytics",
-                subtitle = "Real-time COD sales, expenses & profit (${activeReport.periodKey})"
+                title = "$roleLabel Financial Reports",
+                subtitle = "Daily sales, daily expenses with vendor & bank details (${activeReport.periodKey})"
             )
         }
 
@@ -484,6 +506,71 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
             }
         }
 
+        // Daily / Monthly Payment Method Breakdown Card (Owner & Manager)
+        item {
+            DailyExpensesPaymentMethodCard(snapshot = activeReport)
+        }
+
+        // Daily & Monthly Expenses Ledger with Vendor Details, Payment Method & Description
+        item {
+            SectionHeader(
+                title = "${activeReport.period.displayLabel} Expenses & Vendor Payments",
+                subtitle = "Visible to Owner & Manager · Vendor details, bank info, payment method & description",
+                trailing = {
+                    Button(
+                        onClick = {
+                            preselectedVendorForExpense = null
+                            showAddExpenseDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
+                        modifier = Modifier.testTag("add_expense_btn")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add Expense", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Log Expense")
+                    }
+                }
+            )
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !showAllTimeExpenses,
+                    onClick = { showAllTimeExpenses = false },
+                    label = { Text("${activeReport.period.displayLabel} (${activeReport.filteredExpenses.size})") },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SmokedAmber, selectedLabelColor = CharcoalDeep),
+                    modifier = Modifier.testTag("expense_filter_period_chip")
+                )
+                FilterChip(
+                    selected = showAllTimeExpenses,
+                    onClick = { showAllTimeExpenses = true },
+                    label = { Text("All History (${expenses.size})") },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SmokedAmber, selectedLabelColor = CharcoalDeep),
+                    modifier = Modifier.testTag("expense_filter_all_chip")
+                )
+            }
+        }
+
+        if (displayedExpenses.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Filled.Receipt,
+                    title = if (showAllTimeExpenses) "No expenses logged yet" else "No expenses in ${activeReport.periodKey}",
+                    subtitle = "Tap Log Expense to record daily meat, oak charcoal, grocery, utility, or vendor payments with payment method & description."
+                )
+            }
+        } else {
+            items(displayedExpenses, key = { it.id }) { exp ->
+                ExpenseEntryReportCard(
+                    exp = exp,
+                    canDelete = effectiveRole == UserRoleTier.OWNER,
+                    onSettleClick = { settlingExpense = exp },
+                    onDeleteClick = { viewModel.deleteExpense(exp.id) }
+                )
+            }
+        }
+
         // Vendor Summary & Pending Credit Card for Active Period
         if (activeReport.vendorSummary.isNotEmpty()) {
             item {
@@ -517,20 +604,28 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                                 )
                             }
                         }
-                        activeReport.vendorSummary.take(6).forEach { vs ->
+                        activeReport.vendorSummary.take(8).forEach { vs ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(vs.vendorName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                     val sub = buildString {
                                         append("${vs.entryCount} bill(s)")
                                         if (vs.vendorPhone.isNotBlank()) append(" · ${vs.vendorPhone}")
+                                        if (vs.paymentMethodsSummary.isNotBlank()) append(" · ${vs.paymentMethodsSummary}")
                                         if (vs.creditPendingPkr > 0L) append(" · Credit ${formatPkr(vs.creditPendingPkr)}")
                                     }
                                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (vs.vendorBankDetails.isNotBlank()) {
+                                        Text(
+                                            text = "Bank: ${vs.vendorBankDetails}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CorianderGreen
+                                        )
+                                    }
                                 }
                                 Text(formatPkr(vs.totalAmountPkr), style = MonoPriceStyle, color = SmokedAmber)
                             }
@@ -540,100 +635,36 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
             }
         }
 
-        // Daily & Monthly Expenses Ledger with Vendor Details
+        // Permanent Vendors Directory with Full Bank Details (Owner & Manager)
         item {
-            SectionHeader(
-                title = "Operating Expenses & Vendors",
-                subtitle = "Supplier details, invoices, Paid/Credit tracking (included in PDF & Excel)",
-                trailing = {
-                    Button(
-                        onClick = { showAddExpenseDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
-                        modifier = Modifier.testTag("add_expense_btn")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add Expense", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Log")
+            PermanentVendorsDirectoryCard(
+                vendors = permanentVendors,
+                canDelete = effectiveRole == UserRoleTier.OWNER,
+                onAddVendor = {
+                    editingVendor = null
+                    showAddVendorDialog = true
+                },
+                onEditVendor = { vendor ->
+                    editingVendor = vendor
+                    showAddVendorDialog = true
+                },
+                onDeleteVendor = { vendor -> deletingVendor = vendor },
+                onLogExpenseForVendor = { vendor ->
+                    preselectedVendorForExpense = vendor
+                    showAddExpenseDialog = true
+                },
+                onCopyBankDetails = { vendor ->
+                    val clipText = buildString {
+                        append(vendor.vendorName)
+                        if (vendor.phone.isNotBlank()) append(" (${vendor.phone})")
+                        val bank = vendor.formattedBankSummary()
+                        if (bank.isNotBlank()) append("\n$bank")
                     }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Vendor Bank Details", clipText))
+                    viewModel.showMessage("Copied bank details for ${vendor.vendorName}!")
                 }
             )
-        }
-
-        if (expenses.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.Receipt,
-                    title = "No expenses logged",
-                    subtitle = "Tap Log to record daily meat, oak charcoal, vendor bills, utility, or salary expenses."
-                )
-            }
-        } else {
-            items(expenses, key = { it.id }) { exp ->
-                val payStatus = ExpensePaymentStatus.fromRaw(exp.paymentStatus)
-                val statusColor = when (payStatus) {
-                    ExpensePaymentStatus.PAID -> CorianderGreen
-                    ExpensePaymentStatus.CREDIT -> CrimsonEmber
-                    ExpensePaymentStatus.PARTIAL -> TandoorCopper
-                }
-                SmokedCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(exp.title, style = MaterialTheme.typography.titleSmall)
-                                    StatusPill(label = payStatus.displayLabel, color = statusColor)
-                                }
-                                Text(
-                                    text = "${ExpenseCategory.fromRaw(exp.category).displayLabel} · ${exp.dateKey}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (exp.vendorName.isNotBlank() || exp.vendorPhone.isNotBlank() || exp.invoiceNumber.isNotBlank()) {
-                                    val vendorMeta = buildList {
-                                        if (exp.vendorName.isNotBlank()) add("Vendor: ${exp.vendorName}")
-                                        if (exp.vendorPhone.isNotBlank()) add(exp.vendorPhone)
-                                        if (exp.invoiceNumber.isNotBlank()) add("Inv #${exp.invoiceNumber}")
-                                    }.joinToString(" · ")
-                                    Text(vendorMeta, style = MaterialTheme.typography.bodySmall, color = SmokedAmber)
-                                }
-                                if (exp.notes.isNotBlank()) {
-                                    Text(exp.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(formatPkr(exp.amountPkr), style = MonoPriceStyle, color = CrimsonEmber)
-                                if (effectiveRole == UserRoleTier.OWNER) {
-                                    IconButton(onClick = { viewModel.deleteExpense(exp.id) }, modifier = Modifier.size(40.dp)) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete expense", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                        if (payStatus != ExpensePaymentStatus.PAID) {
-                            OutlinedButton(
-                                onClick = { viewModel.updateExpensePaymentStatus(exp.id, ExpensePaymentStatus.PAID) },
-                                border = BorderStroke(1.dp, CorianderGreen),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("mark_expense_paid_${exp.id}")
-                            ) {
-                                Text("Mark Vendor Bill Paid", color = CorianderGreen, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -650,117 +681,111 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     }
 
     if (showAddExpenseDialog) {
-        var title by remember { mutableStateOf("") }
-        var amountText by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf(ExpenseCategory.INGREDIENTS) }
-        var vendorName by remember { mutableStateOf("") }
-        var vendorPhone by remember { mutableStateOf("") }
-        var invoiceNumber by remember { mutableStateOf("") }
-        var paymentStatus by remember { mutableStateOf(ExpensePaymentStatus.PAID) }
-        var notes by remember { mutableStateOf("") }
-        var errorText by remember { mutableStateOf<String?>(null) }
+        LogDailyExpenseWithVendorDialog(
+            permanentVendors = permanentVendors,
+            preselectedVendor = preselectedVendorForExpense,
+            onDismiss = {
+                showAddExpenseDialog = false
+                preselectedVendorForExpense = null
+            },
+            onSave = { form ->
+                viewModel.addExpense(
+                    title = form.title,
+                    category = form.category,
+                    amountPkr = form.amountPkr,
+                    notes = form.notes,
+                    vendorName = form.vendorName,
+                    vendorPhone = form.vendorPhone,
+                    vendorId = form.vendorId,
+                    vendorAddress = form.vendorAddress,
+                    vendorBankDetails = form.vendorBankDetails,
+                    invoiceNumber = form.invoiceNumber,
+                    paymentMethod = form.paymentMethod,
+                    paymentDescription = form.paymentDescription,
+                    paymentReference = form.paymentReference,
+                    paymentStatus = form.paymentStatus,
+                    saveAsPermanentVendor = form.saveAsPermanentVendor,
+                    newVendorBankName = form.newVendorBankName,
+                    newVendorAccountTitle = form.newVendorAccountTitle,
+                    newVendorAccountNumber = form.newVendorAccountNumber,
+                    newVendorIban = form.newVendorIban,
+                    newVendorMobileWallet = form.newVendorMobileWallet,
+                    newVendorContactPerson = form.newVendorContactPerson
+                )
+                showAddExpenseDialog = false
+                preselectedVendorForExpense = null
+            }
+        )
+    }
 
+    if (showAddVendorDialog) {
+        AddEditPermanentVendorDialog(
+            existing = editingVendor,
+            onDismiss = {
+                showAddVendorDialog = false
+                editingVendor = null
+            },
+            onSave = { form ->
+                viewModel.savePermanentVendor(
+                    existing = editingVendor,
+                    vendorName = form.vendorName,
+                    businessCategory = form.businessCategory,
+                    contactPerson = form.contactPerson,
+                    phone = form.phone,
+                    address = form.address,
+                    bankName = form.bankName,
+                    accountTitle = form.accountTitle,
+                    accountNumber = form.accountNumber,
+                    iban = form.iban,
+                    mobileWalletNumber = form.mobileWalletNumber,
+                    defaultPaymentMethod = form.defaultPaymentMethod,
+                    notes = form.notes,
+                    active = form.active
+                )
+                showAddVendorDialog = false
+                editingVendor = null
+            }
+        )
+    }
+
+    settlingExpense?.let { exp ->
+        SettleVendorExpenseDialog(
+            expense = exp,
+            onDismiss = { settlingExpense = null },
+            onConfirmPaid = { method, desc, ref ->
+                viewModel.updateExpensePaymentStatus(
+                    expenseId = exp.id,
+                    status = ExpensePaymentStatus.PAID,
+                    paymentMethod = method,
+                    paymentDescription = desc,
+                    paymentReference = ref
+                )
+                settlingExpense = null
+            }
+        )
+    }
+
+    deletingVendor?.let { vendor ->
         AlertDialog(
-            onDismissRequest = { showAddExpenseDialog = false },
-            title = { Text("Log Expense with Vendor Details") },
+            onDismissRequest = { deletingVendor = null },
+            title = { Text("Remove Permanent Vendor?") },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it; errorText = null },
-                        label = { Text("Expense Title (e.g., Fresh Mutton 15kg)") },
-                        singleLine = true,
-                        modifier = Modifier.testTag("expense_title_input")
-                    )
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it.filter { c -> c.isDigit() }; errorText = null },
-                        label = { Text("Amount (PKR)") },
-                        singleLine = true,
-                        modifier = Modifier.testTag("expense_amount_input")
-                    )
-                    OutlinedTextField(
-                        value = vendorName,
-                        onValueChange = { vendorName = it.take(80) },
-                        label = { Text("Vendor / Supplier Name") },
-                        singleLine = true,
-                        modifier = Modifier.testTag("expense_vendor_name_input")
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = vendorPhone,
-                            onValueChange = { vendorPhone = it.take(30) },
-                            label = { Text("Vendor Phone") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = invoiceNumber,
-                            onValueChange = { invoiceNumber = it.take(40) },
-                            label = { Text("Invoice #") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Text("Payment Status", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ExpensePaymentStatus.entries.forEach { st ->
-                            FilterChip(
-                                selected = paymentStatus == st,
-                                onClick = { paymentStatus = st },
-                                label = { Text(st.displayLabel) }
-                            )
-                        }
-                    }
-                    Text("Category", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ExpenseCategory.entries.forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.displayLabel) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes (optional)") })
-                    if (errorText != null) {
-                        Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = CrimsonEmber)
-                    }
-                }
+                Text("Remove \"${vendor.vendorName}\" and its saved bank details from the Permanent Vendors list? Existing past expense reports will remain intact.")
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val amt = amountText.toLongOrNull() ?: 0L
-                        when {
-                            title.trim().length < 2 -> errorText = "Enter an expense title (at least 2 characters)."
-                            amt <= 0L -> errorText = "Enter a valid amount in PKR."
-                            else -> {
-                                viewModel.addExpense(
-                                    title = title,
-                                    category = category,
-                                    amountPkr = amt,
-                                    notes = notes,
-                                    vendorName = vendorName,
-                                    vendorPhone = vendorPhone,
-                                    invoiceNumber = invoiceNumber,
-                                    paymentStatus = paymentStatus
-                                )
-                                showAddExpenseDialog = false
-                            }
-                        }
+                        viewModel.deletePermanentVendor(vendor.id)
+                        deletingVendor = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SmokedAmber, contentColor = CharcoalDeep),
-                    modifier = Modifier.testTag("confirm_save_expense_btn")
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonEmber, contentColor = MaterialTheme.colorScheme.onError),
+                    modifier = Modifier.testTag("confirm_delete_vendor_btn")
                 ) {
-                    Text("Save Expense")
+                    Text("Remove", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddExpenseDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { deletingVendor = null }) { Text("Cancel") }
             }
         )
     }
@@ -1011,10 +1036,12 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(RoundedCornerShape(10.dp))
+                                    .clickable { editingDish = dish }
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(dish.name, style = MaterialTheme.typography.titleSmall)
+                                    if (dish.photoBase64.isNotBlank()) StatusPill(label = "PHOTO", color = CorianderGreen)
                                     if (dish.dailySpecial) StatusPill(label = "SPECIAL", color = TandoorCopper)
                                     if (!dish.available) StatusPill(label = "SOLD OUT", color = CrimsonEmber)
                                 }
@@ -1159,12 +1186,13 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                             .testTag("new_category_name_input")
                     )
                     StaffPhotoUploadTile(
-                        title = "Category Photo",
+                        title = "Category Photo (HD)",
                         required = false,
                         photoBase64 = newCatPhoto,
                         onPhotoChanged = { newCatPhoto = it; catError = null },
                         onError = { catError = it },
-                        testTagPrefix = "new_category_photo"
+                        testTagPrefix = "new_category_photo",
+                        highDefinition = true
                     )
                     if (newCatPhoto.isNotBlank()) {
                         TextButton(onClick = { newCatPhoto = "" }) {
@@ -1223,12 +1251,13 @@ private fun OwnerMenuStudioTab(viewModel: RestaurantViewModel) {
                             .testTag("edit_category_name_input")
                     )
                     StaffPhotoUploadTile(
-                        title = "Category Photo",
+                        title = "Category Photo (HD)",
                         required = false,
                         photoBase64 = catPhoto,
                         onPhotoChanged = { catPhoto = it; catError = null },
                         onError = { catError = it },
-                        testTagPrefix = "edit_category_photo"
+                        testTagPrefix = "edit_category_photo",
+                        highDefinition = true
                     )
                     if (catPhoto.isNotBlank()) {
                         TextButton(onClick = { catPhoto = "" }) {
@@ -1441,6 +1470,12 @@ private fun MenuDishEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                DishPictureAttachmentCard(
+                    photoBase64 = dishPhotoBase64,
+                    fallbackImageKey = imageKey,
+                    onPhotoChanged = { dishPhotoBase64 = it; errorText = null },
+                    onError = { errorText = it }
+                )
                 OutlinedTextField(value = name, onValueChange = { name = it; errorText = null }, label = { Text("Dish Name") }, singleLine = true)
                 OutlinedTextField(value = priceText, onValueChange = { priceText = it.filter { c -> c.isDigit() }; errorText = null }, label = { Text("Base Price (PKR)") }, singleLine = true)
 
@@ -1513,20 +1548,7 @@ private fun MenuDishEditorDialog(
                         )
                     }
                 }
-                StaffPhotoUploadTile(
-                    title = "Real Dish Photo",
-                    required = false,
-                    photoBase64 = dishPhotoBase64,
-                    onPhotoChanged = { dishPhotoBase64 = it; errorText = null },
-                    onError = { errorText = it },
-                    testTagPrefix = "dish_photo"
-                )
-                if (dishPhotoBase64.isNotBlank()) {
-                    TextButton(onClick = { dishPhotoBase64 = "" }) {
-                        Text("Remove Uploaded Photo (Use Fallback Style)", color = CrimsonEmber)
-                    }
-                }
-                Text("Fallback Photo Style", style = MaterialTheme.typography.labelMedium)
+                Text("Fallback Photo Style (if no picture attached)", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("karahi" to "Karahi", "platter" to "Platter", "kebabs" to "Kebabs/BBQ", "hero" to "Grill").forEach { (k, lbl) ->
                         FilterChip(selected = imageKey == k, onClick = { imageKey = k }, label = { Text(lbl) })

@@ -146,11 +146,15 @@
         "customerLat": { "type": "number" },
         "customerLng": { "type": "number" },
         "locationLabel": { "type": "string" },
+        "locationLink": { "type": "string", "description": "Optional pasted WhatsApp or Google Maps customer location URL." },
         "hasLocation": { "type": "boolean" },
+        "riderAlertRequested": { "type": "boolean", "description": "Whether Staff/Owner broadcasted a pickup alert to all available riders." },
+        "riderAlertCount": { "type": "integer", "description": "Number of pickup notifications broadcasted to available riders for this order." },
         "assignedRiderId": { "type": "string" },
         "assignedRiderName": { "type": "string" },
         "assignedRiderPhone": { "type": "string" },
         "orderType": { "type": "string", "enum": ["COD_DELIVERY", "DINE_IN", "TAKEAWAY"] },
+        "orderChannel": { "type": "string", "enum": ["APP", "CALL", "WHATSAPP", "COUNTER"], "description": "Source channel of order: Customer App, Phone Call, WhatsApp, or Counter POS." },
         "tableLabel": { "type": "string" },
         "itemsSummary": { "type": "string" },
         "itemsDetail": { "type": "string" },
@@ -253,16 +257,22 @@
     },
     "ExpenseEntry": {
       "title": "ExpenseEntry",
-      "description": "Daily and monthly restaurant operating expense in PKR with vendor details.",
+      "description": "Daily and monthly restaurant operating expense in PKR with vendor details, payment method, payment description, and vendor bank info.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
         "category": { "type": "string", "enum": ["INGREDIENTS", "CHARCOAL_FUEL", "UTILITIES", "SALARIES", "MAINTENANCE", "OTHER"] },
         "amountPkr": { "type": "integer" },
+        "vendorId": { "type": "string", "description": "Optional permanent vendor document ID." },
         "vendorName": { "type": "string" },
         "vendorPhone": { "type": "string" },
+        "vendorAddress": { "type": "string" },
+        "vendorBankDetails": { "type": "string", "description": "Bank name, account title, account number/IBAN, or mobile wallet snapshot used for payment." },
         "invoiceNumber": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "EASYPAISA", "JAZZCASH", "RAAST", "CHEQUE", "CREDIT_ACCOUNT"] },
         "paymentStatus": { "type": "string", "enum": ["PAID", "CREDIT", "PARTIAL"] },
+        "paymentDescription": { "type": "string", "description": "Description of how and what was paid to the vendor." },
+        "paymentReference": { "type": "string", "description": "Optional bank transfer transaction ID, cheque number, or slip reference." },
         "dateKey": { "type": "string" },
         "monthKey": { "type": "string" },
         "notes": { "type": "string" },
@@ -271,6 +281,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "category", "amountPkr", "dateKey", "monthKey", "notes", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "PermanentVendor": {
+      "title": "PermanentVendor",
+      "description": "Permanent supplier/vendor directory with contact details, address, default payment method, and bank/wallet account details.",
+      "type": "object",
+      "properties": {
+        "vendorName": { "type": "string" },
+        "businessCategory": { "type": "string", "enum": ["INGREDIENTS", "CHARCOAL_FUEL", "UTILITIES", "SALARIES", "MAINTENANCE", "OTHER"] },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "bankName": { "type": "string" },
+        "accountTitle": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "iban": { "type": "string" },
+        "mobileWalletNumber": { "type": "string" },
+        "defaultPaymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "EASYPAISA", "JAZZCASH", "RAAST", "CHEQUE", "CREDIT_ACCOUNT"] },
+        "notes": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vendorName", "businessCategory", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
     },
     "FeedbackEntry": {
       "title": "FeedbackEntry",
@@ -432,7 +466,11 @@
     },
     "/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ExpenseEntry" },
-      "description": "Daily and monthly restaurant expenses in PKR with vendor details."
+      "description": "Daily and monthly restaurant expenses in PKR with vendor details, payment method, and payment description."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/PermanentVendor" },
+      "description": "Permanent suppliers/vendors directory with contact and bank/wallet account details."
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackEntry" },

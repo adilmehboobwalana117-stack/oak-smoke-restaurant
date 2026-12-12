@@ -156,7 +156,7 @@ fun OfflineStaffPosScreen(
 
     if (showAddExpenseDialog) {
         OfflineAddExpenseDialog(
-            onSave = { title, cat, amount, vName, vPhone, inv, payStatus, notes ->
+            onSave = { title, cat, amount, vName, vPhone, inv, payMethod, payDesc, payStatus, notes ->
                 val exp = ExpenseEntry(
                     id = "offexp_${UUID.randomUUID().toString().take(12)}",
                     title = title,
@@ -165,6 +165,8 @@ fun OfflineStaffPosScreen(
                     vendorName = vName,
                     vendorPhone = vPhone,
                     invoiceNumber = inv,
+                    paymentMethod = payMethod.name,
+                    paymentDescription = payDesc,
                     paymentStatus = payStatus.name,
                     dateKey = todayDateKey(),
                     monthKey = currentMonthKey(),
@@ -176,7 +178,7 @@ fun OfflineStaffPosScreen(
                 OfflinePosVault.enqueueOfflineExpense(context, exp)
                 queuedExpenses = OfflinePosVault.loadQueuedOfflineExpenses(context)
                 showAddExpenseDialog = false
-                showToast("Saved offline vendor expense (${formatPkr(amount)})!")
+                showToast("Saved offline daily expense (${formatPkr(amount)} · ${payMethod.displayLabel})!")
             },
             onDismiss = { showAddExpenseDialog = false }
         )
@@ -241,28 +243,33 @@ fun OfflineStaffPosScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                TabRow(selectedTabIndex = selectedTab) {
+                val canViewOfflineReports = session!!.roleTier == com.example.data.UserRoleTier.OWNER ||
+                    session!!.roleTier == com.example.data.UserRoleTier.MANAGER
+                val effectiveSelectedTab = if (!canViewOfflineReports && selectedTab >= 2) 0 else selectedTab
+                TabRow(selectedTabIndex = effectiveSelectedTab) {
                     Tab(
-                        selected = selectedTab == 0,
+                        selected = effectiveSelectedTab == 0,
                         onClick = { selectedTab = 0 },
                         text = { Text("Take Order") },
                         modifier = Modifier.testTag("offline_tab_pos")
                     )
                     Tab(
-                        selected = selectedTab == 1,
+                        selected = effectiveSelectedTab == 1,
                         onClick = { selectedTab = 1 },
                         text = { Text("Kitchen (${queuedOrders.size})") },
                         modifier = Modifier.testTag("offline_tab_kitchen")
                     )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = { Text("Offline Reports") },
-                        modifier = Modifier.testTag("offline_tab_reports")
-                    )
+                    if (canViewOfflineReports) {
+                        Tab(
+                            selected = effectiveSelectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            text = { Text("Reports & Expenses") },
+                            modifier = Modifier.testTag("offline_tab_reports")
+                        )
+                    }
                 }
 
-                when (selectedTab) {
+                when (effectiveSelectedTab) {
                     0 -> OfflineTakeOrderTab(
                         menuItems = menuItems,
                         diningTables = diningTables,
@@ -1002,6 +1009,45 @@ private fun OfflineReportsTab(
             }
         }
 
+        if (snapshot.filteredExpenses.isNotEmpty()) {
+            item {
+                Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "${period.displayLabel} Expenses (${snapshot.filteredExpenses.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        snapshot.filteredExpenses.forEach { exp ->
+                            val methodLbl = com.example.data.VendorPaymentMethod.fromRaw(exp.paymentMethod).displayLabel
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${exp.title} — ${formatPkr(exp.amountPkr)} [$methodLbl · ${exp.paymentStatus}]",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (exp.vendorName.isNotBlank() || exp.vendorPhone.isNotBlank()) {
+                                    Text(
+                                        "Vendor: ${exp.vendorName}${if (exp.vendorPhone.isNotBlank()) " (${exp.vendorPhone})" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (exp.paymentDescription.isNotBlank()) {
+                                    Text(
+                                        "Payment: ${exp.paymentDescription}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        }
+
         if (snapshot.vendorSummary.isNotEmpty()) {
             item {
                 Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -1009,7 +1055,7 @@ private fun OfflineReportsTab(
                         Text("Vendor Summary (${snapshot.vendorSummary.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         snapshot.vendorSummary.forEach { v ->
                             Text(
-                                "${v.vendorName}${if (v.vendorPhone.isNotBlank()) " (${v.vendorPhone})" else ""} — ${formatPkr(v.totalAmountPkr)}${if (v.creditPendingPkr > 0L) " [Credit: ${formatPkr(v.creditPendingPkr)}]" else ""}",
+                                "${v.vendorName}${if (v.vendorPhone.isNotBlank()) " (${v.vendorPhone})" else ""} — ${formatPkr(v.totalAmountPkr)}${if (v.paymentMethodsSummary.isNotBlank()) " · ${v.paymentMethodsSummary}" else ""}${if (v.creditPendingPkr > 0L) " [Credit: ${formatPkr(v.creditPendingPkr)}]" else ""}",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -1022,7 +1068,7 @@ private fun OfflineReportsTab(
 
 @Composable
 private fun OfflineAddExpenseDialog(
-    onSave: (String, ExpenseCategory, Long, String, String, String, ExpensePaymentStatus, String) -> Unit,
+    onSave: (String, ExpenseCategory, Long, String, String, String, com.example.data.VendorPaymentMethod, String, ExpensePaymentStatus, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember { mutableStateOf("") }
@@ -1031,12 +1077,14 @@ private fun OfflineAddExpenseDialog(
     var vendorName by remember { mutableStateOf("") }
     var vendorPhone by remember { mutableStateOf("") }
     var invoiceNo by remember { mutableStateOf("") }
+    var payMethod by remember { mutableStateOf(com.example.data.VendorPaymentMethod.CASH) }
+    var payDescription by remember { mutableStateOf("") }
     var payStatus by remember { mutableStateOf(ExpensePaymentStatus.PAID) }
     var notes by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Log Offline Vendor Expense") },
+        title = { Text("Log Offline Daily Expense") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Expense Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1045,6 +1093,18 @@ private fun OfflineAddExpenseDialog(
                     onValueChange = { amount = it.filter(Char::isDigit) },
                     label = { Text("Amount (PKR)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(com.example.data.VendorPaymentMethod.entries) { pm ->
+                        FilterChip(selected = payMethod == pm, onClick = { payMethod = pm }, label = { Text(pm.displayLabel) })
+                    }
+                }
+                OutlinedTextField(
+                    value = payDescription,
+                    onValueChange = { payDescription = it.take(240) },
+                    label = { Text("Description of Payment to Vendor") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1071,7 +1131,7 @@ private fun OfflineAddExpenseDialog(
                 onClick = {
                     val amt = amount.toLongOrNull() ?: 0L
                     if (title.trim().length >= 2 && amt > 0L) {
-                        onSave(title.trim(), category, amt, vendorName.trim(), vendorPhone.trim(), invoiceNo.trim(), payStatus, notes.trim())
+                        onSave(title.trim(), category, amt, vendorName.trim(), vendorPhone.trim(), invoiceNo.trim(), payMethod, payDescription.trim(), payStatus, notes.trim())
                     }
                 }
             ) { Text("Save Offline") }

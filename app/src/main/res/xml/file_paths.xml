@@ -3,4 +3,7 @@
     <cache-path
         name="exported_reports"
         path="reports/" />
+    <cache-path
+        name="camera_hd"
+        path="camera_hd/" />
 </paths>

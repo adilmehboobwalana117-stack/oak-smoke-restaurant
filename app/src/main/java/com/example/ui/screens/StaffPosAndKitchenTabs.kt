@@ -65,11 +65,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.platform.LocalClipboardManager
 import com.example.data.CartLine
 import com.example.data.DiningTable
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
 import com.example.data.OakAndSmokeSeeds
+import com.example.data.OrderChannel
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
@@ -77,6 +83,7 @@ import com.example.data.SeatingZone
 import com.example.data.UserRoleTier
 import com.example.data.cartItemKey
 import com.example.data.computeOrderBilling
+import com.example.data.formatCoordinates
 import com.example.data.formatPkr
 import com.example.data.formatTimestampShort
 import com.example.data.parsedLineItems
@@ -84,6 +91,7 @@ import com.example.data.parsedVarieties
 import com.example.data.resolveCartLines
 import com.example.data.resolveCategoryDisplayLabel
 import com.example.services.BluetoothThermalPrinterService
+import com.example.services.LocationHelper
 import com.example.services.OrderPrintService
 import com.example.ui.components.BluetoothPrinterDialog
 import com.example.ui.components.EmptyStateCard
@@ -92,6 +100,7 @@ import com.example.ui.components.SmokedCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
+import com.example.ui.theme.CrimsonEmber
 import com.example.ui.theme.EmberBorder
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.MonoPriceStyle
@@ -123,11 +132,15 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
     }
     val canManageTables = effectiveRole == UserRoleTier.OWNER || effectiveRole == UserRoleTier.MANAGER
 
+    val clipboard = LocalClipboardManager.current
     var orderType by remember { mutableStateOf(OrderType.DINE_IN) }
+    var deliveryChannel by remember { mutableStateOf(OrderChannel.CALL) }
     var tableLabel by remember { mutableStateOf(activeTables.firstOrNull()?.label ?: "Table 1") }
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
     var deliveryAddress by remember { mutableStateOf("") }
+    var locationLinkInput by remember { mutableStateOf("") }
+    var notifyAllRidersOnCreate by remember { mutableStateOf(true) }
     var kitchenNotes by remember { mutableStateOf("") }
     var counterDiscountPctInput by remember { mutableStateOf("0") }
     var searchQuery by remember { mutableStateOf("") }
@@ -166,8 +179,16 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
     )
     val totalAmountPkr = billing.totalPkr
 
+    val parsedLocationLink = remember(locationLinkInput) {
+        LocationHelper.extractLocationFromPastedText(locationLinkInput)
+    }
+    val hasValidPastedLocation = parsedLocationLink.locationLink.isNotBlank() ||
+        (parsedLocationLink.lat != null && parsedLocationLink.lng != null)
+
     val deliveryReady = orderType != OrderType.COD_DELIVERY ||
-        (customerPhone.trim().length >= 7 && deliveryAddress.trim().length >= 4)
+        (customerPhone.trim().length >= 7 &&
+            (deliveryAddress.trim().length >= 4 || hasValidPastedLocation) &&
+            (locationLinkInput.isBlank() || hasValidPastedLocation))
 
     fun incrementItem(key: String) {
         quantities = quantities.toMutableMap().apply { put(key, (get(key) ?: 0) + 1) }
@@ -201,13 +222,17 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
             serviceChargePkr = billing.serviceChargePkr,
             taxLabel = billing.taxLabel,
             taxPercent = billing.taxPercent,
-            taxPkr = billing.taxPkr
+            taxPkr = billing.taxPkr,
+            orderChannel = if (orderType == OrderType.COD_DELIVERY) deliveryChannel else OrderChannel.COUNTER,
+            locationLink = if (orderType == OrderType.COD_DELIVERY) locationLinkInput.trim() else "",
+            notifyAllRidersNow = orderType == OrderType.COD_DELIVERY && notifyAllRidersOnCreate
         ) { created, syncedOnline ->
             createdOrderDialog = created to syncedOnline
             quantities = emptyMap()
             customerName = ""
             customerPhone = ""
             deliveryAddress = ""
+            locationLinkInput = ""
             kitchenNotes = ""
             counterDiscountPctInput = "0"
             val printer = savedPrinter
@@ -577,13 +602,32 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
         )
     }
 
-    // Quick Delivery Phone & Address Dialog (only when Delivery is selected)
+    // Quick Delivery Call/WhatsApp, Phone, Address & Location Link Dialog
     if (showDeliveryInfoDialog) {
         AlertDialog(
             onDismissRequest = { showDeliveryInfoDialog = false },
-            title = { Text("Delivery Details") },
+            title = { Text("Call / WhatsApp Delivery Details") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = deliveryChannel == OrderChannel.CALL,
+                            onClick = { deliveryChannel = OrderChannel.CALL },
+                            leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Phone Call") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = deliveryChannel == OrderChannel.WHATSAPP,
+                            onClick = { deliveryChannel = OrderChannel.WHATSAPP },
+                            leadingIcon = { Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("WhatsApp") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     OutlinedTextField(
                         value = customerName,
                         onValueChange = { customerName = it.take(60) },
@@ -596,7 +640,7 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
                     OutlinedTextField(
                         value = customerPhone,
                         onValueChange = { customerPhone = it.take(24) },
-                        label = { Text("Customer Phone *") },
+                        label = { Text("Customer Mobile Number *") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -605,11 +649,59 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
                     OutlinedTextField(
                         value = deliveryAddress,
                         onValueChange = { deliveryAddress = it.take(180) },
-                        label = { Text("Delivery Address *") },
+                        label = { Text("Manual Delivery Address") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("staff_delivery_address_input")
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Customer Location Link", style = MaterialTheme.typography.labelMedium, color = SmokedAmber)
+                        OutlinedButton(
+                            onClick = {
+                                val pasted = clipboard.getText()?.text.orEmpty().trim()
+                                if (pasted.isNotBlank()) locationLinkInput = pasted.take(500)
+                            },
+                            border = BorderStroke(1.dp, SmokedAmber),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentPaste, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Paste", color = SmokedAmber, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = locationLinkInput,
+                        onValueChange = { locationLinkInput = it.take(500) },
+                        label = { Text("Paste Google Maps / WhatsApp Link") },
+                        placeholder = { Text("https://maps.app.goo.gl/...") },
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_location_link_input")
+                    )
+                    if (locationLinkInput.isNotBlank()) {
+                        Text(
+                            text = when {
+                                parsedLocationLink.lat != null && parsedLocationLink.lng != null ->
+                                    "GPS extracted: ${formatCoordinates(parsedLocationLink.lat, parsedLocationLink.lng)}"
+                                parsedLocationLink.locationLink.isNotBlank() -> "Location link attached ✓"
+                                else -> "Enter a valid https://... link or coordinates"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasValidPastedLocation) CorianderGreen else CrimsonEmber
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = notifyAllRidersOnCreate,
+                            onCheckedChange = { notifyAllRidersOnCreate = it }
+                        )
+                        Text("Notify all available riders for pickup", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {

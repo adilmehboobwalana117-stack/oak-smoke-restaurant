@@ -20,9 +20,11 @@ import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
 import com.example.data.NotificationItem
 import com.example.data.OfflinePosVault
+import com.example.data.OrderChannel
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
+import com.example.data.PermanentVendor
 import com.example.data.ReservationRecord
 import com.example.data.ReservationStatus
 import com.example.data.RestaurantConfig
@@ -40,6 +42,7 @@ import com.example.data.StaffSalaryPayout
 import com.example.data.StaffShiftType
 import com.example.data.UserProfile
 import com.example.data.UserRoleTier
+import com.example.data.VendorPaymentMethod
 import com.example.data.computeStaffCredHash
 import com.example.data.currentMonthKey
 import com.example.data.currentTimeHHmm
@@ -349,6 +352,14 @@ class RestaurantViewModel(
         (onlyLocal + cloud).sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    // Permanent Vendors directory with bank details (Owner & Manager)
+    val permanentVendors: StateFlow<List<PermanentVendor>> = effectiveRole
+        .flatMapLatest { role ->
+            if (role == UserRoleTier.OWNER || role == UserRoleTier.MANAGER) adminRepo.observeVendors(currentUserId)
+            else flowOf(emptyList())
+        }
+        .toSafeStateFlow(emptyList(), "vendors")
+
     // Both Owner & Manager have full control over Customer Loyalty Directory
     val allUsers: StateFlow<List<UserProfile>> = effectiveRole
         .flatMapLatest { role ->
@@ -407,21 +418,21 @@ class RestaurantViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
 
     val dailyReport: StateFlow<FinancialReportSnapshot> =
-        combine(allOrders, expenses, allStaffMembers) { ord, exp, stf ->
-            FinancialReportService.buildSnapshot(ReportPeriod.DAILY, ord, exp, stf)
+        combine(allOrders, expenses, allStaffMembers, permanentVendors) { ord, exp, stf, vendors ->
+            FinancialReportService.buildSnapshot(ReportPeriod.DAILY, ord, exp, stf, vendors)
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            FinancialReportService.buildSnapshot(ReportPeriod.DAILY, emptyList(), emptyList(), emptyList())
+            FinancialReportService.buildSnapshot(ReportPeriod.DAILY, emptyList(), emptyList(), emptyList(), emptyList())
         )
 
     val monthlyReport: StateFlow<FinancialReportSnapshot> =
-        combine(allOrders, expenses, allStaffMembers) { ord, exp, stf ->
-            FinancialReportService.buildSnapshot(ReportPeriod.MONTHLY, ord, exp, stf)
+        combine(allOrders, expenses, allStaffMembers, permanentVendors) { ord, exp, stf, vendors ->
+            FinancialReportService.buildSnapshot(ReportPeriod.MONTHLY, ord, exp, stf, vendors)
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            FinancialReportService.buildSnapshot(ReportPeriod.MONTHLY, emptyList(), emptyList(), emptyList())
+            FinancialReportService.buildSnapshot(ReportPeriod.MONTHLY, emptyList(), emptyList(), emptyList(), emptyList())
         )
 
     val monthlyTrends: StateFlow<List<MonthlyTrendPoint>> =
@@ -977,6 +988,13 @@ class RestaurantViewModel(
         taxLabel: String = "",
         taxPercent: Long = 0L,
         taxPkr: Long = 0L,
+        orderChannel: OrderChannel = OrderChannel.COUNTER,
+        locationLink: String = "",
+        customerLat: Double = 0.0,
+        customerLng: Double = 0.0,
+        locationLabel: String = "",
+        hasLocation: Boolean = false,
+        notifyAllRidersNow: Boolean = false,
         onCreated: (OrderRecord, Boolean) -> Unit
     ) {
         val staffId = roleGrant.value?.staffId?.ifBlank { if (isBootstrapAdmin) "OWNER" else "STAFF" } ?: "STAFF"
@@ -1001,6 +1019,13 @@ class RestaurantViewModel(
                     taxLabel = taxLabel,
                     taxPercent = taxPercent,
                     taxPkr = taxPkr,
+                    orderChannel = orderChannel,
+                    locationLink = locationLink,
+                    customerLat = customerLat,
+                    customerLng = customerLng,
+                    locationLabel = locationLabel,
+                    hasLocation = hasLocation,
+                    notifyAllRidersNow = notifyAllRidersNow,
                     isOnline = onlineNow
                 )
                 res.onSuccess { submission ->
@@ -1008,14 +1033,62 @@ class RestaurantViewModel(
                         OfflinePosVault.enqueueOfflineOrder(appContext, submission.order)
                         _queuedOfflineOrders.value = OfflinePosVault.loadQueuedOfflineOrders(appContext)
                     }
-                    _snackbarMessage.value = if (submission.syncedOnline) {
-                        "Order ${submission.order.orderNumber} sent direct to Kitchen (Synced Online)!"
-                    } else {
-                        "Order ${submission.order.orderNumber} saved OFFLINE — ready to print & auto-syncs online!"
+                    _snackbarMessage.value = when {
+                        !submission.syncedOnline ->
+                            "Order ${submission.order.orderNumber} saved OFFLINE — ready to print & auto-syncs online!"
+                        notifyAllRidersNow && orderType == OrderType.COD_DELIVERY ->
+                            "${orderChannel.displayLabel} Order ${submission.order.orderNumber} created & pickup alert sent to ALL available riders!"
+                        else ->
+                            "Order ${submission.order.orderNumber} sent direct to Kitchen (Synced Online)!"
                     }
                     onCreated(submission.order, submission.syncedOnline)
                 }.onFailure { err ->
                     _snackbarMessage.value = err.message ?: "Unable to send order to kitchen."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun notifyAllAvailableRidersForPickup(order: OrderRecord, customNote: String = "") {
+        val staffId = roleGrant.value?.staffId?.ifBlank { if (isBootstrapAdmin) "OWNER" else "STAFF" } ?: "STAFF"
+        runMutation("Pickup notification sent to ALL available riders for ${order.orderNumber}!") {
+            adminRepo.notifyAllAvailableRidersForPickup(
+                order = order,
+                staffId = staffId,
+                customNote = customNote
+            )
+        }
+    }
+
+    fun updateOrderLocationAndContact(
+        order: OrderRecord,
+        customerName: String,
+        customerPhone: String,
+        deliveryAddress: String,
+        rawLocationInput: String,
+        orderChannel: OrderChannel,
+        onDone: () -> Unit = {}
+    ) {
+        val staffId = roleGrant.value?.staffId?.ifBlank { if (isBootstrapAdmin) "OWNER" else "STAFF" } ?: "STAFF"
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = adminRepo.updateOrderCustomerLocationAndContact(
+                    order = order,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    deliveryAddress = deliveryAddress,
+                    rawLocationInput = rawLocationInput,
+                    orderChannel = orderChannel,
+                    staffId = staffId
+                )
+                res.onSuccess {
+                    _snackbarMessage.value = "Updated location & contact for ${order.orderNumber}!"
+                    onDone()
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Unable to update order location."
                 }
             } finally {
                 _isBusy.value = false
@@ -1364,15 +1437,62 @@ class RestaurantViewModel(
         notes: String,
         vendorName: String = "",
         vendorPhone: String = "",
+        vendorId: String = "",
+        vendorAddress: String = "",
+        vendorBankDetails: String = "",
         invoiceNumber: String = "",
+        paymentMethod: VendorPaymentMethod = VendorPaymentMethod.CASH,
+        paymentDescription: String = "",
+        paymentReference: String = "",
         paymentStatus: ExpensePaymentStatus = ExpensePaymentStatus.PAID,
-        dateKey: String = todayDateKey()
+        dateKey: String = todayDateKey(),
+        saveAsPermanentVendor: Boolean = false,
+        newVendorBankName: String = "",
+        newVendorAccountTitle: String = "",
+        newVendorAccountNumber: String = "",
+        newVendorIban: String = "",
+        newVendorMobileWallet: String = "",
+        newVendorContactPerson: String = ""
     ) {
         val monthKey = dateKey.take(7).ifBlank { currentMonthKey() }
         val onlineNow = isOnline.value
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                var resolvedVendorId = vendorId.trim()
+                var resolvedBankSummary = vendorBankDetails.trim()
+                if (saveAsPermanentVendor && resolvedVendorId.isBlank() && vendorName.trim().length >= 2) {
+                    val tempVendor = PermanentVendor(
+                        vendorName = vendorName.trim(),
+                        bankName = newVendorBankName.trim(),
+                        accountTitle = newVendorAccountTitle.trim(),
+                        accountNumber = newVendorAccountNumber.trim(),
+                        iban = newVendorIban.trim(),
+                        mobileWalletNumber = newVendorMobileWallet.trim()
+                    )
+                    if (resolvedBankSummary.isBlank()) {
+                        resolvedBankSummary = tempVendor.formattedBankSummary()
+                    }
+                    adminRepo.saveVendor(
+                        existing = null,
+                        vendorName = vendorName.trim(),
+                        businessCategory = category,
+                        contactPerson = newVendorContactPerson.trim(),
+                        phone = vendorPhone.trim(),
+                        address = vendorAddress.trim(),
+                        bankName = newVendorBankName.trim(),
+                        accountTitle = newVendorAccountTitle.trim(),
+                        accountNumber = newVendorAccountNumber.trim(),
+                        iban = newVendorIban.trim(),
+                        mobileWalletNumber = newVendorMobileWallet.trim(),
+                        defaultPaymentMethod = paymentMethod,
+                        notes = notes.trim(),
+                        active = true,
+                        isOnline = onlineNow
+                    ).onSuccess { newId ->
+                        resolvedVendorId = newId
+                    }
+                }
                 val res = adminRepo.addExpense(
                     title = title,
                     category = category,
@@ -1380,7 +1500,13 @@ class RestaurantViewModel(
                     notes = notes,
                     vendorName = vendorName,
                     vendorPhone = vendorPhone,
+                    vendorId = resolvedVendorId,
+                    vendorAddress = vendorAddress,
+                    vendorBankDetails = resolvedBankSummary,
                     invoiceNumber = invoiceNumber,
+                    paymentMethod = paymentMethod,
+                    paymentDescription = paymentDescription,
+                    paymentReference = paymentReference,
                     paymentStatus = paymentStatus,
                     dateKey = dateKey,
                     monthKey = monthKey,
@@ -1388,7 +1514,8 @@ class RestaurantViewModel(
                 )
                 res.onSuccess { synced ->
                     _snackbarMessage.value = if (synced) {
-                        "Logged expense: $title${if (vendorName.isNotBlank()) " ($vendorName)" else ""}"
+                        val savedVendorNote = if (saveAsPermanentVendor && resolvedVendorId.isNotBlank()) " + Permanent Vendor saved" else ""
+                        "Logged daily expense: $title (${paymentMethod.displayLabel})$savedVendorNote"
                     } else {
                         "Expense saved OFFLINE — included in reports & auto-syncs online!"
                     }
@@ -1401,9 +1528,67 @@ class RestaurantViewModel(
         }
     }
 
-    fun updateExpensePaymentStatus(expenseId: String, status: ExpensePaymentStatus) {
-        runMutation("Marked vendor invoice as ${status.displayLabel}") {
-            adminRepo.updateExpensePaymentStatus(expenseId, status)
+    fun updateExpensePaymentStatus(
+        expenseId: String,
+        status: ExpensePaymentStatus,
+        paymentMethod: VendorPaymentMethod? = null,
+        paymentDescription: String? = null,
+        paymentReference: String? = null
+    ) {
+        val methodSuffix = paymentMethod?.let { " via ${it.displayLabel}" }.orEmpty()
+        runMutation("Marked vendor invoice as ${status.displayLabel}$methodSuffix") {
+            adminRepo.updateExpensePaymentStatus(
+                expenseId = expenseId,
+                status = status,
+                paymentMethod = paymentMethod,
+                paymentDescription = paymentDescription,
+                paymentReference = paymentReference
+            )
+        }
+    }
+
+    fun savePermanentVendor(
+        existing: PermanentVendor?,
+        vendorName: String,
+        businessCategory: ExpenseCategory,
+        contactPerson: String,
+        phone: String,
+        address: String,
+        bankName: String,
+        accountTitle: String,
+        accountNumber: String,
+        iban: String,
+        mobileWalletNumber: String,
+        defaultPaymentMethod: VendorPaymentMethod,
+        notes: String,
+        active: Boolean = true
+    ) {
+        val onlineNow = isOnline.value
+        val label = if (existing == null) "Added permanent vendor: ${vendorName.trim()}" else "Updated vendor: ${vendorName.trim()}"
+        runMutation(label) {
+            adminRepo.saveVendor(
+                existing = existing,
+                vendorName = vendorName,
+                businessCategory = businessCategory,
+                contactPerson = contactPerson,
+                phone = phone,
+                address = address,
+                bankName = bankName,
+                accountTitle = accountTitle,
+                accountNumber = accountNumber,
+                iban = iban,
+                mobileWalletNumber = mobileWalletNumber,
+                defaultPaymentMethod = defaultPaymentMethod,
+                notes = notes,
+                active = active,
+                isOnline = onlineNow
+            ).map { }
+        }
+    }
+
+    fun deletePermanentVendor(vendorId: String) {
+        runMutation("Removed permanent vendor") {
+            adminRepo.deleteVendor(vendorId)
         }
     }
 

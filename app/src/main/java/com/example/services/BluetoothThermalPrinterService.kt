@@ -269,6 +269,36 @@ object BluetoothThermalPrinterService {
             snapshot.expensesByCategory.filter { it.value > 0L }.forEach { (cat, amt) ->
                 line(twoCol(cat.displayLabel.take(cols - 12), formatPkr(amt), cols))
             }
+            val nonZeroPayMethods = snapshot.expensesByPaymentMethod.filter { it.value > 0L }
+            if (nonZeroPayMethods.isNotEmpty()) {
+                divider(cols)
+                write(CMD_BOLD_ON)
+                line("PAYMENT METHODS (VENDORS)")
+                write(CMD_BOLD_OFF)
+                nonZeroPayMethods.forEach { (method, amt) ->
+                    line(twoCol(method.displayLabel.take(cols - 12), formatPkr(amt), cols))
+                }
+            }
+            if (snapshot.filteredExpenses.isNotEmpty()) {
+                divider(cols)
+                write(CMD_BOLD_ON)
+                line("DAILY EXPENSES (${snapshot.filteredExpenses.size})")
+                write(CMD_BOLD_OFF)
+                snapshot.filteredExpenses.take(12).forEach { exp ->
+                    val methodLbl = com.example.data.VendorPaymentMethod.fromRaw(exp.paymentMethod).displayLabel
+                    line(twoCol(exp.title.take(cols - 12), formatPkr(exp.amountPkr), cols))
+                    val vLine = buildList {
+                        if (exp.vendorName.isNotBlank()) add(exp.vendorName.take(18))
+                        add(methodLbl)
+                        if (exp.paymentStatus != "PAID") add(exp.paymentStatus)
+                    }.joinToString(" | ")
+                    wrapLines("  $vLine", cols).forEach { line(it) }
+                    val desc = exp.paymentDescription.ifBlank { exp.notes }
+                    if (desc.isNotBlank()) {
+                        wrapLines("  ${desc.take(64)}", cols).forEach { line(it) }
+                    }
+                }
+            }
             if (snapshot.vendorSummary.isNotEmpty()) {
                 divider(cols)
                 write(CMD_BOLD_ON)

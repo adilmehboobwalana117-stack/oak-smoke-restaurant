@@ -14,6 +14,7 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import com.example.data.OrderChannel
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
@@ -397,7 +398,9 @@ object OrderPrintService {
                 iy += 18f
 
                 canvas.drawText("Service Type:", margin + 12f, iy, sectionPaint)
-                val serviceValue = if (order.tableLabel.isNotBlank()) "${orderType.displayLabel} (${order.tableLabel})" else orderType.displayLabel
+                val channelObj = OrderChannel.fromRaw(order.orderChannel)
+                val channelSuffix = if (channelObj == OrderChannel.CALL || channelObj == OrderChannel.WHATSAPP) " · ${channelObj.displayLabel}" else ""
+                val serviceValue = if (order.tableLabel.isNotBlank()) "${orderType.displayLabel} (${order.tableLabel})$channelSuffix" else "${orderType.displayLabel}$channelSuffix"
                 canvas.drawText(serviceValue, margin + 102f, iy, bodyPaint)
                 canvas.drawText("Order Status:", col2X, iy, sectionPaint)
                 canvas.drawText(orderStatus.displayLabel, col2X + 78f, iy, bodyPaint)

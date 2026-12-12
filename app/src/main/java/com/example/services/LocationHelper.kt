@@ -161,6 +161,113 @@ object LocationHelper {
         }
     }
 
+    /**
+     * Parses a WhatsApp / SMS pasted location message or Google Maps URL into:
+     * - sanitized https/http URL (if present)
+     * - extracted latitude & longitude (if embedded in URL or typed as coordinates)
+     */
+    data class ParsedPastedLocation(
+        val locationLink: String = "",
+        val lat: Double? = null,
+        val lng: Double? = null
+    ) {
+        val hasCoordinates: Boolean get() = lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0
+        val hasAnyLocation: Boolean get() = locationLink.isNotBlank() || hasCoordinates
+    }
+
+    private val urlRegex = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+    private val coordPatterns = listOf(
+        Regex("""@(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})"""),
+        Regex("""[?&](?:q|ll|query|destination)=(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})"""),
+        Regex("""!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})"""),
+        Regex("""geo:(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})""", RegexOption.IGNORE_CASE),
+        Regex("""(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})""")
+    )
+
+    fun extractLocationFromPastedText(raw: String): ParsedPastedLocation {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ParsedPastedLocation()
+
+        val rawUrl = urlRegex.find(trimmed)?.value
+            ?.trimEnd('.', ',', ';', ')', ']')
+            ?.take(500)
+            .orEmpty()
+
+        val safeUrl = if (rawUrl.startsWith("https://", ignoreCase = true) ||
+            rawUrl.startsWith("http://", ignoreCase = true)
+        ) rawUrl else ""
+
+        var lat: Double? = null
+        var lng: Double? = null
+        for (regex in coordPatterns) {
+            val match = regex.find(trimmed)
+            if (match != null && match.groupValues.size >= 3) {
+                val candLat = match.groupValues[1].toDoubleOrNull()
+                val candLng = match.groupValues[2].toDoubleOrNull()
+                if (candLat != null && candLng != null && candLat in -90.0..90.0 && candLng in -180.0..180.0) {
+                    lat = candLat
+                    lng = candLng
+                    break
+                }
+            }
+        }
+
+        val finalUrl = when {
+            safeUrl.isNotBlank() -> safeUrl
+            lat != null && lng != null -> "https://www.google.com/maps/search/?api=1&query=$lat,$lng"
+            else -> ""
+        }
+        return ParsedPastedLocation(locationLink = finalUrl, lat = lat, lng = lng)
+    }
+
+    fun openOrderLocation(
+        context: Context,
+        locationLink: String,
+        hasLocation: Boolean,
+        lat: Double,
+        lng: Double,
+        addressFallback: String
+    ): Result<Unit> {
+        val cleanLink = locationLink.trim()
+        if (cleanLink.startsWith("https://", ignoreCase = true) ||
+            cleanLink.startsWith("http://", ignoreCase = true)
+        ) {
+            return try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanLink)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                if (hasLocation && (lat != 0.0 || lng != 0.0)) {
+                    openNavigationToLocation(context, lat, lng, addressFallback)
+                } else {
+                    Result.failure(e)
+                }
+            }
+        }
+        if (hasLocation && (lat != 0.0 || lng != 0.0)) {
+            return openNavigationToLocation(context, lat, lng, addressFallback)
+        }
+        val cleanAddr = addressFallback.trim()
+        if (cleanAddr.isNotBlank()) {
+            return try {
+                val query = Uri.encode("$cleanAddr, Hasilpur")
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/maps/search/?api=1&query=$query")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+        return Result.failure(IllegalArgumentException("No location link, GPS pin, or address available for this order."))
+    }
+
     fun dialPhoneNumber(context: Context, phone: String): Result<Unit> {
         val clean = phone.trim()
         if (clean.isBlank()) return Result.failure(IllegalArgumentException("No phone number available."))

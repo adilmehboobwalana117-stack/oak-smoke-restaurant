@@ -34,7 +34,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,16 +105,22 @@ fun StaffPhotoUploadTile(
     photoBase64: String,
     onPhotoChanged: (String) -> Unit,
     onError: (String) -> Unit,
-    testTagPrefix: String
+    testTagPrefix: String,
+    highDefinition: Boolean = false
 ) {
     val context = LocalContext.current
     val previewBmp = remember(photoBase64) { StaffPhotoUtil.decodeBase64ToImageBitmap(photoBase64) }
+    var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val encoded = StaffPhotoUtil.compressUriToBase64(context, uri)
+            val encoded = if (highDefinition) {
+                StaffPhotoUtil.compressUriToHdBase64(context, uri)
+            } else {
+                StaffPhotoUtil.compressUriToBase64(context, uri)
+            }
             if (encoded != null) {
                 onPhotoChanged(encoded)
             } else {
@@ -120,11 +129,30 @@ fun StaffPhotoUploadTile(
         }
     }
 
+    val fullResCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            val encoded = StaffPhotoUtil.compressUriToHdBase64(context, uri)
+            if (encoded != null) {
+                onPhotoChanged(encoded)
+            } else {
+                onError("Could not compress HD camera photo.")
+            }
+        }
+        pendingCameraUri = null
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            val encoded = StaffPhotoUtil.compressBitmapToBase64(bitmap)
+            val encoded = if (highDefinition) {
+                StaffPhotoUtil.compressBitmapToHdBase64(bitmap)
+            } else {
+                StaffPhotoUtil.compressBitmapToBase64(bitmap)
+            }
             if (encoded != null) {
                 onPhotoChanged(encoded)
             } else {
@@ -207,14 +235,26 @@ fun StaffPhotoUploadTile(
                     Text("Gallery")
                 }
                 OutlinedButton(
-                    onClick = { cameraLauncher.launch(null) },
+                    onClick = {
+                        if (highDefinition) {
+                            val tempUri = StaffPhotoUtil.createTempCameraImageUri(context)
+                            if (tempUri != null) {
+                                pendingCameraUri = tempUri
+                                fullResCameraLauncher.launch(tempUri)
+                            } else {
+                                cameraLauncher.launch(null)
+                            }
+                        } else {
+                            cameraLauncher.launch(null)
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("${testTagPrefix}_camera_btn")
                 ) {
                     Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Camera")
+                    Text(if (highDefinition) "Camera (HD)" else "Camera")
                 }
             }
         }

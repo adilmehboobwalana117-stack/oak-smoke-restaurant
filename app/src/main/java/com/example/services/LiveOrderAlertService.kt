@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.PowerManager
 import com.example.BuildConfig
 import com.example.data.FirestoreProvider
+import com.example.data.OrderChannel
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.OrderType
@@ -11,7 +12,6 @@ import com.example.data.RestaurantConfig
 import com.example.data.UserRoleTier
 import com.example.data.formatPkr
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.Query
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -38,10 +38,12 @@ object LiveOrderAlertService {
 
     private var ordersListener: ListenerRegistration? = null
     private var notificationsListener: ListenerRegistration? = null
+    private var riderNotificationsListener: ListenerRegistration? = null
     private var configListener: ListenerRegistration? = null
 
     private var initializedOrders = false
     private var initializedNotifications = false
+    private var initializedRiderNotifications = false
     private var lastNotifiedUpdateVersionCode: Int = BuildConfig.VERSION_CODE
     private var configuredAlarmEnabled: Boolean = true
     private var configuredAlarmSeconds: Int = IncomingOrderAlarmController.DEFAULT_ALARM_DURATION_SECONDS
@@ -49,6 +51,7 @@ object LiveOrderAlertService {
     private val seenPlacedOrderIds = ConcurrentHashMap.newKeySet<String>()
     private val seenRiderAlertOrderKeys = ConcurrentHashMap.newKeySet<String>()
     private val seenNotificationIds = ConcurrentHashMap.newKeySet<String>()
+    private val seenRiderNotificationIds = ConcurrentHashMap.newKeySet<String>()
     private val lastCustomerOrderStatuses = ConcurrentHashMap<String, String>()
     private val silencedOrderIds = ConcurrentHashMap.newKeySet<String>()
 
@@ -103,13 +106,17 @@ object LiveOrderAlertService {
         ordersListener = null
         notificationsListener?.remove()
         notificationsListener = null
+        riderNotificationsListener?.remove()
+        riderNotificationsListener = null
         configListener?.remove()
         configListener = null
         initializedOrders = false
         initializedNotifications = false
+        initializedRiderNotifications = false
         seenPlacedOrderIds.clear()
         seenRiderAlertOrderKeys.clear()
         seenNotificationIds.clear()
+        seenRiderNotificationIds.clear()
         lastCustomerOrderStatuses.clear()
     }
 
@@ -143,9 +150,7 @@ object LiveOrderAlertService {
 
         // 2. Personal Notifications Listener (Customer, Rider, Staff, Manager & Owner)
         notificationsListener = db.collection("notifications")
-            .whereEqualTo("userId", activeUserId)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(25)
+            .whereEqualTo("targetUid", activeUserId)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
                 if (!initializedNotifications) {
@@ -164,6 +169,7 @@ object LiveOrderAlertService {
                     val isUrgentRider = activeRole == UserRoleTier.RIDER &&
                         (type.equals("RIDER_READY", ignoreCase = true) ||
                             title.contains("READY", ignoreCase = true) ||
+                            title.contains("PICKUP", ignoreCase = true) ||
                             title.contains("ASSIGNED", ignoreCase = true))
 
                     acquireBriefWakeLock(ctx)
@@ -187,6 +193,36 @@ object LiveOrderAlertService {
                     }
                 }
             }
+
+        // 2b. Fleet-Wide Rider Broadcast Notifications Listener (audience == "RIDER")
+        if (activeRole == UserRoleTier.RIDER) {
+            riderNotificationsListener = db.collection("notifications")
+                .whereEqualTo("audience", "RIDER")
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null) return@addSnapshotListener
+                    if (!initializedRiderNotifications) {
+                        snap.documents.forEach { seenRiderNotificationIds.add(it.id) }
+                        initializedRiderNotifications = true
+                        return@addSnapshotListener
+                    }
+                    snap.documents.forEach { doc ->
+                        val id = doc.id
+                        val alreadyRead = doc.getBoolean("read") == true
+                        if (alreadyRead || !seenRiderNotificationIds.add(id)) return@forEach
+                        val title = doc.getString("title").orEmpty().ifBlank { "RIDER PICKUP ALERT" }
+                        val message = doc.getString("message").orEmpty()
+                        acquireBriefWakeLock(ctx)
+                        LocalNotificationHelper.showUrgentOrderNotification(
+                            context = ctx,
+                            id = ("rider_bcast_$id").hashCode(),
+                            title = title,
+                            message = message,
+                            ringContinuousAlarm = true,
+                            alarmDurationSeconds = configuredAlarmSeconds
+                        )
+                    }
+                }
+        }
 
         // 3. Role-Specific Real-Time Order Listener
         when (activeRole) {
@@ -237,6 +273,14 @@ object LiveOrderAlertService {
                                 order.assignedRiderId.equals(activeStaffId, ignoreCase = true)
                             val isReadyForDispatch = order.status == OrderStatus.READY.name &&
                                 (order.assignedRiderId.isBlank() || isAssignedToMe)
+                            val isPickupRequested = order.riderAlertRequested &&
+                                order.status in listOf(
+                                    OrderStatus.PLACED.name,
+                                    OrderStatus.CONFIRMED.name,
+                                    OrderStatus.GRILLING.name,
+                                    OrderStatus.READY.name
+                                ) &&
+                                (order.assignedRiderId.isBlank() || isAssignedToMe)
                             val isFreshAssigned = isAssignedToMe &&
                                 order.status in listOf(
                                     OrderStatus.PLACED.name,
@@ -244,19 +288,19 @@ object LiveOrderAlertService {
                                     OrderStatus.GRILLING.name,
                                     OrderStatus.READY.name
                                 )
-                            isReadyForDispatch || isFreshAssigned
+                            isReadyForDispatch || isPickupRequested || isFreshAssigned
                         }
 
                         if (!initializedOrders) {
                             relevantOrders.forEach { ord ->
-                                seenRiderAlertOrderKeys.add("${ord.id}:${ord.status}:${ord.assignedRiderId}")
+                                seenRiderAlertOrderKeys.add("${ord.id}:${ord.status}:${ord.assignedRiderId}:${ord.riderAlertCount}")
                             }
                             initializedOrders = true
                             return@addSnapshotListener
                         }
 
                         relevantOrders.forEach { order ->
-                            val key = "${order.id}:${order.status}:${order.assignedRiderId}"
+                            val key = "${order.id}:${order.status}:${order.assignedRiderId}:${order.riderAlertCount}"
                             if (seenRiderAlertOrderKeys.add(key) && order.id !in silencedOrderIds) {
                                 triggerRiderOrderRing(ctx, order)
                             }
@@ -328,17 +372,20 @@ object LiveOrderAlertService {
     private fun triggerRiderOrderRing(ctx: Context, order: OrderRecord) {
         acquireBriefWakeLock(ctx)
         val isReady = order.status == OrderStatus.READY.name
-        val title = if (isReady) {
-            "RIDER PICKUP READY: ${order.orderNumber}"
-        } else {
-            "NEW DELIVERY ASSIGNED: ${order.orderNumber}"
+        val channel = OrderChannel.fromRaw(order.orderChannel)
+        val channelTag = if (channel == OrderChannel.CALL || channel == OrderChannel.WHATSAPP) " (${channel.badgeLabel})" else ""
+        val title = when {
+            isReady -> "RIDER PICKUP READY: ${order.orderNumber}$channelTag"
+            order.riderAlertRequested -> "PICKUP ALERT: ${order.orderNumber}$channelTag"
+            else -> "NEW DELIVERY ASSIGNED: ${order.orderNumber}$channelTag"
         }
         val addressLine = order.deliveryAddress.ifBlank { order.locationLabel.ifBlank { "Hasilpur COD" } }
+        val linkHint = if (order.locationLink.isNotBlank()) " · Location Link Attached" else ""
         LocalNotificationHelper.showUrgentOrderNotification(
             context = ctx,
-            id = ("rider_order_${order.id}_${order.status}").hashCode(),
+            id = ("rider_order_${order.id}_${order.status}_${order.riderAlertCount}").hashCode(),
             title = title,
-            message = "${order.customerName} · $addressLine · Collect ${formatPkr(order.totalPkr)} COD.",
+            message = "${order.customerName} · $addressLine$linkHint · Collect ${formatPkr(order.totalPkr)} COD.",
             ringContinuousAlarm = true,
             alarmDurationSeconds = configuredAlarmSeconds
         )

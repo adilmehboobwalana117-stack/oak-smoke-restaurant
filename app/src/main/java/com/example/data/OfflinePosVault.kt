@@ -372,10 +372,18 @@ object OfflinePosVault {
                     orderNumber = o.optString("orderNumber"),
                     userId = o.optString("userId"),
                     orderType = o.optString("orderType", "DINE_IN"),
+                    orderChannel = o.optString("orderChannel", "COUNTER"),
                     tableLabel = o.optString("tableLabel"),
                     customerName = o.optString("customerName"),
                     customerPhone = o.optString("customerPhone"),
                     deliveryAddress = o.optString("deliveryAddress"),
+                    locationLink = o.optString("locationLink"),
+                    customerLat = o.optDouble("customerLat", 0.0),
+                    customerLng = o.optDouble("customerLng", 0.0),
+                    locationLabel = o.optString("locationLabel"),
+                    hasLocation = o.optBoolean("hasLocation", false),
+                    riderAlertRequested = o.optBoolean("riderAlertRequested", false),
+                    riderAlertCount = o.optLong("riderAlertCount", 0L),
                     itemsSummary = o.optString("itemsSummary"),
                     itemsDetail = o.optString("itemsDetail"),
                     itemCount = o.optLong("itemCount", 1L),
@@ -415,10 +423,18 @@ object OfflinePosVault {
                     put("orderNumber", ord.orderNumber)
                     put("userId", ord.userId)
                     put("orderType", ord.orderType)
+                    put("orderChannel", ord.orderChannel)
                     put("tableLabel", ord.tableLabel)
                     put("customerName", ord.customerName)
                     put("customerPhone", ord.customerPhone)
                     put("deliveryAddress", ord.deliveryAddress)
+                    put("locationLink", ord.locationLink)
+                    put("customerLat", ord.customerLat)
+                    put("customerLng", ord.customerLng)
+                    put("locationLabel", ord.locationLabel)
+                    put("hasLocation", ord.hasLocation)
+                    put("riderAlertRequested", ord.riderAlertRequested)
+                    put("riderAlertCount", ord.riderAlertCount)
                     put("itemsSummary", ord.itemsSummary)
                     put("itemsDetail", ord.itemsDetail)
                     put("itemCount", ord.itemCount)
@@ -471,9 +487,15 @@ object OfflinePosVault {
                     title = o.optString("title"),
                     category = o.optString("category", "INGREDIENTS"),
                     amountPkr = o.optLong("amountPkr", 0L),
+                    vendorId = o.optString("vendorId"),
                     vendorName = o.optString("vendorName"),
                     vendorPhone = o.optString("vendorPhone"),
+                    vendorAddress = o.optString("vendorAddress"),
+                    vendorBankDetails = o.optString("vendorBankDetails"),
                     invoiceNumber = o.optString("invoiceNumber"),
+                    paymentMethod = o.optString("paymentMethod", "CASH"),
+                    paymentDescription = o.optString("paymentDescription"),
+                    paymentReference = o.optString("paymentReference"),
                     paymentStatus = o.optString("paymentStatus", "PAID"),
                     dateKey = o.optString("dateKey", todayDateKey()),
                     monthKey = o.optString("monthKey", currentMonthKey()),
@@ -497,9 +519,15 @@ object OfflinePosVault {
                     put("title", e.title)
                     put("category", e.category)
                     put("amountPkr", e.amountPkr)
+                    put("vendorId", e.vendorId)
                     put("vendorName", e.vendorName)
                     put("vendorPhone", e.vendorPhone)
+                    put("vendorAddress", e.vendorAddress)
+                    put("vendorBankDetails", e.vendorBankDetails)
                     put("invoiceNumber", e.invoiceNumber)
+                    put("paymentMethod", e.paymentMethod)
+                    put("paymentDescription", e.paymentDescription)
+                    put("paymentReference", e.paymentReference)
                     put("paymentStatus", e.paymentStatus)
                     put("dateKey", e.dateKey)
                     put("monthKey", e.monthKey)

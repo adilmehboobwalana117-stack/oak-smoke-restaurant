@@ -20,7 +20,9 @@ import com.example.data.ExpenseCategory
 import com.example.data.ExpenseEntry
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
+import com.example.data.PermanentVendor
 import com.example.data.StaffMember
+import com.example.data.VendorPaymentMethod
 import com.example.data.currentMonthKey
 import com.example.data.formatPkr
 import com.example.data.todayDateKey
@@ -46,7 +48,10 @@ data class VendorExpenseSummary(
     val vendorPhone: String,
     val entryCount: Int,
     val totalAmountPkr: Long,
-    val creditPendingPkr: Long
+    val creditPendingPkr: Long,
+    val vendorAddress: String = "",
+    val vendorBankDetails: String = "",
+    val paymentMethodsSummary: String = ""
 )
 
 data class FinancialReportSnapshot(
@@ -63,7 +68,9 @@ data class FinancialReportSnapshot(
     val totalVendorCreditPendingPkr: Long,
     val filteredOrders: List<OrderRecord>,
     val filteredExpenses: List<ExpenseEntry>,
-    val staffList: List<StaffMember>
+    val staffList: List<StaffMember>,
+    val expensesByPaymentMethod: Map<VendorPaymentMethod, Long> = emptyMap(),
+    val permanentVendors: List<PermanentVendor> = emptyList()
 )
 
 object FinancialReportService {
@@ -72,7 +79,8 @@ object FinancialReportService {
         period: ReportPeriod,
         orders: List<OrderRecord>,
         expenses: List<ExpenseEntry>,
-        staff: List<StaffMember>
+        staff: List<StaffMember>,
+        permanentVendors: List<PermanentVendor> = emptyList()
     ): FinancialReportSnapshot {
         val key = if (period == ReportPeriod.DAILY) todayDateKey() else currentMonthKey()
         val matchingOrders = orders.filter {
@@ -92,11 +100,31 @@ object FinancialReportService {
         val byCat = ExpenseCategory.entries.associateWith { cat ->
             matchingExpenses.filter { it.category == cat.name }.sumOf { it.amountPkr }
         }
+        val byPaymentMethod = VendorPaymentMethod.entries.associateWith { method ->
+            matchingExpenses
+                .filter { VendorPaymentMethod.fromRaw(it.paymentMethod) == method }
+                .sumOf { it.amountPkr }
+        }
+
+        val vendorById = permanentVendors.associateBy { it.id }
+        val vendorByName = permanentVendors.associateBy { it.vendorName.trim().lowercase() }
 
         val vendorGroups = matchingExpenses
             .groupBy { it.vendorName.trim().ifBlank { "General / Walk-In Supplier" } }
             .map { (vName, list) ->
-                val phone = list.firstOrNull { it.vendorPhone.isNotBlank() }?.vendorPhone.orEmpty()
+                val matchedPermanent = list.firstNotNullOfOrNull { exp ->
+                    vendorById[exp.vendorId] ?: vendorByName[vName.trim().lowercase()]
+                }
+                val phone = list.firstOrNull { it.vendorPhone.isNotBlank() }?.vendorPhone
+                    ?: matchedPermanent?.phone.orEmpty()
+                val address = list.firstOrNull { it.vendorAddress.isNotBlank() }?.vendorAddress
+                    ?: matchedPermanent?.address.orEmpty()
+                val bankInfo = list.firstOrNull { it.vendorBankDetails.isNotBlank() }?.vendorBankDetails
+                    ?: matchedPermanent?.formattedBankSummary().orEmpty()
+                val methodsUsed = list
+                    .map { VendorPaymentMethod.fromRaw(it.paymentMethod).displayLabel }
+                    .distinct()
+                    .joinToString(", ")
                 val creditPending = list
                     .filter { it.paymentStatus == "CREDIT" || it.paymentStatus == "PARTIAL" }
                     .sumOf { it.amountPkr }
@@ -105,7 +133,10 @@ object FinancialReportService {
                     vendorPhone = phone,
                     entryCount = list.size,
                     totalAmountPkr = list.sumOf { it.amountPkr },
-                    creditPendingPkr = creditPending
+                    creditPendingPkr = creditPending,
+                    vendorAddress = address,
+                    vendorBankDetails = bankInfo,
+                    paymentMethodsSummary = methodsUsed
                 )
             }
             .sortedByDescending { it.totalAmountPkr }
@@ -126,7 +157,9 @@ object FinancialReportService {
             totalVendorCreditPendingPkr = totalCreditPending,
             filteredOrders = matchingOrders,
             filteredExpenses = matchingExpenses,
-            staffList = staff
+            staffList = staff,
+            expensesByPaymentMethod = byPaymentMethod,
+            permanentVendors = permanentVendors
         )
     }
 
@@ -199,7 +232,7 @@ object FinancialReportService {
                 }
                 val info = PrintDocumentInfo.Builder("oak_smoke_${snapshot.periodKey}.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(1)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
                     .build()
                 callback.onLayoutFinished(info, true)
             }
@@ -228,39 +261,42 @@ object FinancialReportService {
 
     private fun createPdfDocument(snapshot: FinancialReportSnapshot): PdfDocument {
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas: Canvas = page.canvas
 
         val headerBg = Paint().apply { color = Color.parseColor("#1C1714") }
         val accentPaint = Paint().apply { color = Color.parseColor("#E69445") }
         val titlePaint = Paint().apply {
             color = Color.parseColor("#F6EFE6")
-            textSize = 20f
+            textSize = 18f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             isAntiAlias = true
         }
         val subtitlePaint = Paint().apply {
             color = Color.parseColor("#E69445")
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             isAntiAlias = true
         }
         val sectionPaint = Paint().apply {
             color = Color.parseColor("#1C1714")
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             isAntiAlias = true
         }
         val bodyPaint = Paint().apply {
             color = Color.parseColor("#2B2420")
-            textSize = 10.5f
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            isAntiAlias = true
+        }
+        val mutedPaint = Paint().apply {
+            color = Color.parseColor("#5C4F46")
+            textSize = 8.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             isAntiAlias = true
         }
         val monoPaint = Paint().apply {
             color = Color.parseColor("#1C1714")
-            textSize = 10.5f
+            textSize = 9.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             isAntiAlias = true
         }
@@ -269,93 +305,198 @@ object FinancialReportService {
             strokeWidth = 1f
         }
 
-        // Branded Header
-        canvas.drawRect(0f, 0f, 595f, 92f, headerBg)
-        canvas.drawRect(0f, 88f, 595f, 92f, accentPaint)
-        canvas.drawText("OAK & SMOKE RESTAURANT HASILPUR", 36f, 44f, titlePaint)
-        canvas.drawText("${snapshot.period.displayLabel.uppercase()}  |  PERIOD: ${snapshot.periodKey}  |  CURRENCY: PKR", 36f, 68f, subtitlePaint)
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+        var canvas: Canvas = page.canvas
 
-        var y = 124f
-        canvas.drawText("FINANCIAL SUMMARY", 36f, y, sectionPaint)
-        y += 22f
-        canvas.drawText("Gross COD Sales (Delivered):", 36f, y, bodyPaint)
-        canvas.drawText(formatPkr(snapshot.grossSalesPkr), 320f, y, monoPaint)
-        y += 18f
-        canvas.drawText("Total Operating Expenses:", 36f, y, bodyPaint)
-        canvas.drawText(formatPkr(snapshot.totalExpensesPkr), 320f, y, monoPaint)
-        y += 18f
-        canvas.drawText("Net Profit / (Loss):", 36f, y, sectionPaint)
-        canvas.drawText(formatPkr(snapshot.netProfitPkr), 320f, y, monoPaint)
-        y += 18f
-        canvas.drawText("Delivered COD Orders / Avg Ticket:", 36f, y, bodyPaint)
-        canvas.drawText("${snapshot.deliveredOrderCount} orders  (${formatPkr(snapshot.averageTicketPkr)} avg)", 320f, y, monoPaint)
-
-        y += 18f
-        canvas.drawLine(36f, y, 559f, y, linePaint)
-        y += 24f
-
-        canvas.drawText("EXPENSE BREAKDOWN BY CATEGORY", 36f, y, sectionPaint)
-        y += 20f
-        snapshot.expensesByCategory.forEach { (cat, total) ->
-            canvas.drawText(cat.displayLabel, 36f, y, bodyPaint)
-            canvas.drawText(formatPkr(total), 320f, y, monoPaint)
-            y += 16f
+        fun drawBrandedHeader(c: Canvas, subLabel: String) {
+            c.drawRect(0f, 0f, 595f, 82f, headerBg)
+            c.drawRect(0f, 78f, 595f, 82f, accentPaint)
+            c.drawText("OAK & SMOKE RESTAURANT HASILPUR", 36f, 38f, titlePaint)
+            c.drawText(subLabel, 36f, 60f, subtitlePaint)
         }
 
-        y += 12f
-        canvas.drawLine(36f, y, 559f, y, linePaint)
-        y += 24f
-
-        canvas.drawText("EXPENSES & VENDOR DETAILS (${snapshot.filteredExpenses.size})", 36f, y, sectionPaint)
-        y += 18f
-        if (snapshot.filteredExpenses.isEmpty()) {
-            canvas.drawText("No expenses recorded in this period.", 36f, y, bodyPaint)
-            y += 16f
-        } else {
-            snapshot.filteredExpenses.take(9).forEach { exp ->
-                if (y < 600f) {
-                    val vendorTag = if (exp.vendorName.isNotBlank()) " · ${exp.vendorName.take(18)}" else ""
-                    val invTag = if (exp.invoiceNumber.isNotBlank()) " #${exp.invoiceNumber.take(10)}" else ""
-                    val stTag = if (exp.paymentStatus != "PAID") " [${exp.paymentStatus}]" else ""
-                    canvas.drawText("${exp.dateKey} ${exp.title.take(24)}$vendorTag$invTag$stTag", 36f, y, bodyPaint)
-                    canvas.drawText(formatPkr(exp.amountPkr), 445f, y, monoPaint)
-                    y += 15f
-                }
+        var y = 108f
+        fun ensureSpace(neededHeight: Float) {
+            if (y + neededHeight > 805f) {
+                doc.finishPage(page)
+                pageNum += 1
+                page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+                canvas = page.canvas
+                drawBrandedHeader(
+                    canvas,
+                    "${snapshot.period.displayLabel.uppercase()} · ${snapshot.periodKey} · PAGE $pageNum"
+                )
+                y = 108f
             }
         }
 
-        if (snapshot.vendorSummary.isNotEmpty() && y < 655f) {
-            y += 8f
+        drawBrandedHeader(
+            canvas,
+            "${snapshot.period.displayLabel.uppercase()}  |  PERIOD: ${snapshot.periodKey}  |  CURRENCY: PKR"
+        )
+
+        canvas.drawText("FINANCIAL SUMMARY", 36f, y, sectionPaint)
+        y += 18f
+        canvas.drawText("Gross COD Sales (Delivered):", 36f, y, bodyPaint)
+        canvas.drawText(formatPkr(snapshot.grossSalesPkr), 330f, y, monoPaint)
+        y += 15f
+        canvas.drawText("Total Operating Expenses:", 36f, y, bodyPaint)
+        canvas.drawText(formatPkr(snapshot.totalExpensesPkr), 330f, y, monoPaint)
+        y += 15f
+        if (snapshot.totalVendorCreditPendingPkr > 0L) {
+            canvas.drawText("Vendor Credit Pending:", 36f, y, bodyPaint)
+            canvas.drawText(formatPkr(snapshot.totalVendorCreditPendingPkr), 330f, y, monoPaint)
+            y += 15f
+        }
+        canvas.drawText("Net Profit / (Loss):", 36f, y, sectionPaint)
+        canvas.drawText(formatPkr(snapshot.netProfitPkr), 330f, y, monoPaint)
+        y += 15f
+        canvas.drawText("Delivered Orders / Avg Ticket:", 36f, y, bodyPaint)
+        canvas.drawText("${snapshot.deliveredOrderCount} orders (${formatPkr(snapshot.averageTicketPkr)} avg)", 330f, y, monoPaint)
+
+        y += 14f
+        canvas.drawLine(36f, y, 559f, y, linePaint)
+        y += 20f
+
+        // Two-column compact summary: Category (left) + Payment Methods to Vendor (right)
+        canvas.drawText("EXPENSES BY CATEGORY", 36f, y, sectionPaint)
+        canvas.drawText("EXPENSES BY PAYMENT METHOD", 310f, y, sectionPaint)
+        y += 16f
+        val catRows = snapshot.expensesByCategory.entries.toList()
+        val payRows = snapshot.expensesByPaymentMethod.entries.filter { it.value > 0L }.ifEmpty {
+            snapshot.expensesByPaymentMethod.entries.take(4)
+        }
+        val maxSideRows = maxOf(catRows.size, payRows.size)
+        for (idx in 0 until maxSideRows) {
+            if (idx < catRows.size) {
+                val (cat, total) = catRows[idx]
+                canvas.drawText(cat.displayLabel.take(22), 36f, y, bodyPaint)
+                canvas.drawText(formatPkr(total), 205f, y, monoPaint)
+            }
+            if (idx < payRows.size) {
+                val (method, total) = payRows[idx]
+                canvas.drawText(method.displayLabel.take(22), 310f, y, bodyPaint)
+                canvas.drawText(formatPkr(total), 475f, y, monoPaint)
+            }
+            y += 14f
+        }
+
+        y += 10f
+        canvas.drawLine(36f, y, 559f, y, linePaint)
+        y += 20f
+
+        // Daily / Period Expenses with Vendor Details, Payment Method, Description of Payment & Bank Info
+        canvas.drawText("DAILY EXPENSES & VENDOR PAYMENT DETAILS (${snapshot.filteredExpenses.size})", 36f, y, sectionPaint)
+        y += 16f
+        if (snapshot.filteredExpenses.isEmpty()) {
+            canvas.drawText("No expenses recorded in this period.", 36f, y, bodyPaint)
+            y += 15f
+        } else {
+            snapshot.filteredExpenses.forEach { exp ->
+                val methodLbl = VendorPaymentMethod.fromRaw(exp.paymentMethod).displayLabel
+                val payDesc = exp.paymentDescription.ifBlank { exp.notes }
+                val hasSubLine = payDesc.isNotBlank() || exp.vendorBankDetails.isNotBlank() || exp.paymentReference.isNotBlank() || exp.vendorAddress.isNotBlank()
+                ensureSpace(if (hasSubLine) 34f else 18f)
+
+                val vendorTag = if (exp.vendorName.isNotBlank()) " · ${exp.vendorName.take(22)}" else ""
+                val phoneTag = if (exp.vendorPhone.isNotBlank()) " (${exp.vendorPhone.take(14)})" else ""
+                val stTag = if (exp.paymentStatus != "PAID") " [${exp.paymentStatus}]" else ""
+                canvas.drawText(
+                    "${exp.dateKey} ${exp.title.take(24)}$vendorTag$phoneTag$stTag",
+                    36f,
+                    y,
+                    bodyPaint
+                )
+                canvas.drawText(formatPkr(exp.amountPkr), 465f, y, monoPaint)
+                y += 12f
+
+                val detailParts = buildList {
+                    add("Method: $methodLbl")
+                    if (exp.invoiceNumber.isNotBlank()) add("Inv #${exp.invoiceNumber.take(14)}")
+                    if (exp.paymentReference.isNotBlank()) add("Ref: ${exp.paymentReference.take(20)}")
+                    if (payDesc.isNotBlank()) add("Desc: ${payDesc.take(48)}")
+                }.joinToString(" | ")
+                canvas.drawText("  $detailParts".take(98), 36f, y, mutedPaint)
+                y += 11f
+                if (exp.vendorBankDetails.isNotBlank() || exp.vendorAddress.isNotBlank()) {
+                    val bankAddr = buildList {
+                        if (exp.vendorBankDetails.isNotBlank()) add("Bank: ${exp.vendorBankDetails.take(55)}")
+                        if (exp.vendorAddress.isNotBlank()) add("Addr: ${exp.vendorAddress.take(35)}")
+                    }.joinToString(" | ")
+                    canvas.drawText("  $bankAddr".take(98), 36f, y, mutedPaint)
+                    y += 11f
+                }
+                y += 3f
+            }
+        }
+
+        if (snapshot.vendorSummary.isNotEmpty()) {
+            ensureSpace(50f)
+            y += 6f
             canvas.drawLine(36f, y, 559f, y, linePaint)
             y += 18f
             val pendingSuffix = if (snapshot.totalVendorCreditPendingPkr > 0L) {
                 "  |  CREDIT PENDING: ${formatPkr(snapshot.totalVendorCreditPendingPkr)}"
             } else ""
             canvas.drawText("VENDOR SUMMARY (${snapshot.vendorSummary.size})$pendingSuffix", 36f, y, sectionPaint)
-            y += 17f
-            snapshot.vendorSummary.take(5).forEach { v ->
-                if (y < 710f) {
-                    val phonePart = if (v.vendorPhone.isNotBlank()) " (${v.vendorPhone.take(14)})" else ""
-                    val crPart = if (v.creditPendingPkr > 0L) " | Cr:${formatPkr(v.creditPendingPkr)}" else ""
-                    canvas.drawText("${v.vendorName.take(24)}$phonePart · ${v.entryCount}x", 36f, y, bodyPaint)
-                    canvas.drawText("${formatPkr(v.totalAmountPkr)}$crPart", 360f, y, monoPaint)
-                    y += 15f
+            y += 15f
+            snapshot.vendorSummary.forEach { v ->
+                ensureSpace(28f)
+                val phonePart = if (v.vendorPhone.isNotBlank()) " (${v.vendorPhone.take(14)})" else ""
+                val crPart = if (v.creditPendingPkr > 0L) " | Cr:${formatPkr(v.creditPendingPkr)}" else ""
+                canvas.drawText("${v.vendorName.take(26)}$phonePart · ${v.entryCount}x", 36f, y, bodyPaint)
+                canvas.drawText("${formatPkr(v.totalAmountPkr)}$crPart", 370f, y, monoPaint)
+                y += 12f
+                val meta = buildList {
+                    if (v.paymentMethodsSummary.isNotBlank()) add("Via: ${v.paymentMethodsSummary.take(30)}")
+                    if (v.vendorBankDetails.isNotBlank()) add("Bank: ${v.vendorBankDetails.take(50)}")
+                }.joinToString(" | ")
+                if (meta.isNotBlank()) {
+                    canvas.drawText("  $meta".take(98), 36f, y, mutedPaint)
+                    y += 12f
                 }
             }
         }
 
-        if (y < 740f) {
-            y += 10f
+        if (snapshot.permanentVendors.isNotEmpty()) {
+            ensureSpace(60f)
+            y += 8f
+            canvas.drawLine(36f, y, 559f, y, linePaint)
+            y += 18f
+            canvas.drawText("PERMANENT VENDORS & BANK DETAILS (${snapshot.permanentVendors.size})", 36f, y, sectionPaint)
+            y += 16f
+            snapshot.permanentVendors.forEach { pv ->
+                ensureSpace(34f)
+                val catLbl = ExpenseCategory.fromRaw(pv.businessCategory).displayLabel
+                val defMethod = VendorPaymentMethod.fromRaw(pv.defaultPaymentMethod).displayLabel
+                val headLine = buildList {
+                    add(pv.vendorName.take(28))
+                    add("[$catLbl]")
+                    if (pv.phone.isNotBlank()) add(pv.phone.take(16))
+                    add("Default: $defMethod")
+                }.joinToString(" · ")
+                canvas.drawText(headLine.take(96), 36f, y, bodyPaint)
+                y += 12f
+                val bankLine = pv.formattedBankSummary().ifBlank { "No bank account saved" }
+                val addrPart = if (pv.address.isNotBlank()) " | Addr: ${pv.address.take(36)}" else ""
+                canvas.drawText("  Bank: $bankLine$addrPart".take(98), 36f, y, mutedPaint)
+                y += 14f
+            }
+        }
+
+        if (snapshot.staffList.isNotEmpty()) {
+            ensureSpace(46f)
+            y += 8f
             canvas.drawLine(36f, y, 559f, y, linePaint)
             y += 18f
             canvas.drawText("STAFF PAYROLL & PERFORMANCE (${snapshot.staffList.size})", 36f, y, sectionPaint)
-            y += 17f
-            snapshot.staffList.take(5).forEach { member ->
-                if (y < 820f) {
-                    canvas.drawText("${member.staffId} - ${member.fullName.take(22)} (${member.roleTier})", 36f, y, bodyPaint)
-                    canvas.drawText("${formatPkr(member.monthlySalaryPkr)} [${member.salaryStatus}] | ${member.ordersHandledCount} ord", 300f, y, monoPaint)
-                    y += 15f
-                }
+            y += 15f
+            snapshot.staffList.forEach { member ->
+                ensureSpace(16f)
+                canvas.drawText("${member.staffId} - ${member.fullName.take(22)} (${member.roleTier})", 36f, y, bodyPaint)
+                canvas.drawText("${formatPkr(member.monthlySalaryPkr)} [${member.salaryStatus}] | ${member.ordersHandledCount} ord", 300f, y, monoPaint)
+                y += 14f
             }
         }
 
@@ -376,7 +517,7 @@ object FinancialReportService {
         sb.appendLine("""<?mso-application progid="Excel.Sheet"?>""")
         sb.appendLine("""<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">""")
 
-        // Sheet 1: Profit & KPI Summary
+        // Sheet 1: Profit, KPI & Payment Method Summary
         sb.appendLine("""  <Worksheet ss:Name="Summary">""")
         sb.appendLine("""    <Table>""")
         sb.appendLine(rowXml("Oak & Smoke Restaurant Hasilpur", "${snapshot.period.displayLabel} (${snapshot.periodKey})"))
@@ -387,19 +528,31 @@ object FinancialReportService {
         sb.appendLine(rowNumXml("Net Profit", snapshot.netProfitPkr))
         sb.appendLine(rowNumXml("Delivered Orders", snapshot.deliveredOrderCount.toLong()))
         sb.appendLine(rowNumXml("Average Order Value", snapshot.averageTicketPkr))
+        sb.appendLine(rowXml("Expenses By Payment Method", "Amount (PKR)"))
+        snapshot.expensesByPaymentMethod.forEach { (method, amt) ->
+            sb.appendLine(rowNumXml(method.displayLabel, amt))
+        }
         sb.appendLine("""    </Table>""")
         sb.appendLine("""  </Worksheet>""")
 
-        // Sheet 2: Expenses with Vendor Details
+        // Sheet 2: Daily Expenses with Full Vendor Details, Payment Method, Description & Bank Details
         sb.appendLine("""  <Worksheet ss:Name="Expenses">""")
         sb.appendLine("""    <Table>""")
-        sb.appendLine(rowXml("Date", "Title", "Category", "Vendor Name", "Vendor Phone", "Invoice #", "Payment Status", "Amount (PKR)", "Notes"))
+        sb.appendLine(
+            rowXml(
+                "Date", "Title", "Category", "Vendor Name", "Vendor Phone", "Vendor Address",
+                "Vendor Bank Details", "Payment Method", "Payment Description", "Payment Ref #",
+                "Invoice #", "Payment Status", "Amount (PKR)", "Notes"
+            )
+        )
         snapshot.filteredExpenses.forEach { exp ->
             sb.appendLine(
                 """      <Row>""" +
                     cellStr(exp.dateKey) + cellStr(exp.title) + cellStr(exp.category) +
-                    cellStr(exp.vendorName) + cellStr(exp.vendorPhone) + cellStr(exp.invoiceNumber) +
-                    cellStr(exp.paymentStatus) + cellNum(exp.amountPkr) + cellStr(exp.notes) +
+                    cellStr(exp.vendorName) + cellStr(exp.vendorPhone) + cellStr(exp.vendorAddress) +
+                    cellStr(exp.vendorBankDetails) + cellStr(VendorPaymentMethod.fromRaw(exp.paymentMethod).displayLabel) +
+                    cellStr(exp.paymentDescription) + cellStr(exp.paymentReference) +
+                    cellStr(exp.invoiceNumber) + cellStr(exp.paymentStatus) + cellNum(exp.amountPkr) + cellStr(exp.notes) +
                     """</Row>"""
             )
         }
@@ -409,19 +562,45 @@ object FinancialReportService {
         // Sheet 3: Vendor Summary & Payables
         sb.appendLine("""  <Worksheet ss:Name="Vendors">""")
         sb.appendLine("""    <Table>""")
-        sb.appendLine(rowXml("Vendor Name", "Phone", "Entries", "Total Spend (PKR)", "Credit Pending (PKR)"))
+        sb.appendLine(rowXml("Vendor Name", "Phone", "Address", "Payment Methods Used", "Bank Details", "Entries", "Total Spend (PKR)", "Credit Pending (PKR)"))
         snapshot.vendorSummary.forEach { v ->
             sb.appendLine(
                 """      <Row>""" +
-                    cellStr(v.vendorName) + cellStr(v.vendorPhone) + cellNum(v.entryCount.toLong()) +
-                    cellNum(v.totalAmountPkr) + cellNum(v.creditPendingPkr) +
+                    cellStr(v.vendorName) + cellStr(v.vendorPhone) + cellStr(v.vendorAddress) +
+                    cellStr(v.paymentMethodsSummary) + cellStr(v.vendorBankDetails) +
+                    cellNum(v.entryCount.toLong()) + cellNum(v.totalAmountPkr) + cellNum(v.creditPendingPkr) +
                     """</Row>"""
             )
         }
         sb.appendLine("""    </Table>""")
         sb.appendLine("""  </Worksheet>""")
 
-        // Sheet 4: Orders
+        // Sheet 4: Permanent Vendors Directory & Bank Accounts
+        sb.appendLine("""  <Worksheet ss:Name="Permanent_Vendors">""")
+        sb.appendLine("""    <Table>""")
+        sb.appendLine(
+            rowXml(
+                "Vendor Name", "Category", "Contact Person", "Phone", "Address",
+                "Bank Name", "Account Title", "Account Number", "IBAN", "Mobile Wallet #",
+                "Default Payment Method", "Active", "Notes"
+            )
+        )
+        snapshot.permanentVendors.forEach { pv ->
+            sb.appendLine(
+                """      <Row>""" +
+                    cellStr(pv.vendorName) + cellStr(ExpenseCategory.fromRaw(pv.businessCategory).displayLabel) +
+                    cellStr(pv.contactPerson) + cellStr(pv.phone) + cellStr(pv.address) +
+                    cellStr(pv.bankName) + cellStr(pv.accountTitle) + cellStr(pv.accountNumber) +
+                    cellStr(pv.iban) + cellStr(pv.mobileWalletNumber) +
+                    cellStr(VendorPaymentMethod.fromRaw(pv.defaultPaymentMethod).displayLabel) +
+                    cellStr(if (pv.active) "Active" else "Inactive") + cellStr(pv.notes) +
+                    """</Row>"""
+            )
+        }
+        sb.appendLine("""    </Table>""")
+        sb.appendLine("""  </Worksheet>""")
+
+        // Sheet 5: Orders
         sb.appendLine("""  <Worksheet ss:Name="Orders">""")
         sb.appendLine("""    <Table>""")
         sb.appendLine(rowXml("Date", "Order #", "Type", "Table", "Customer", "Status", "Subtotal", "Discount", "Total (PKR)", "Staff ID"))
@@ -437,7 +616,7 @@ object FinancialReportService {
         sb.appendLine("""    </Table>""")
         sb.appendLine("""  </Worksheet>""")
 
-        // Sheet 5: Staff Payroll
+        // Sheet 6: Staff Payroll
         sb.appendLine("""  <Worksheet ss:Name="Staff_Payroll">""")
         sb.appendLine("""    <Table>""")
         sb.appendLine(rowXml("Staff ID", "Name", "Role Tier", "Monthly Salary (PKR)", "Salary Status", "Loyalty Pts", "Orders Handled"))
