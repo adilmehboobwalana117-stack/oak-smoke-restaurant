@@ -1623,9 +1623,9 @@ class RestaurantViewModel(
         incomingOrderAlarmSeconds: Long,
         autoPrintDailyReport: Boolean,
         publicDownloadUrl: String,
-        latestAppVersionCode: Long = 3L,
+        latestAppVersionCode: Long = 5L,
         minSupportedVersionCode: Long = 1L,
-        latestAppVersionName: String = "3.0",
+        latestAppVersionName: String = "5.0",
         updateReleaseNotes: String = "",
         forceUpdateRequired: Boolean = false
     ) {

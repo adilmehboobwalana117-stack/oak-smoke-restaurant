@@ -50,13 +50,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockClock
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalContext
 import com.example.BuildConfig
 import com.example.data.OrderType
 import com.example.data.RestaurantConfig
@@ -64,6 +68,8 @@ import com.example.data.UserRoleTier
 import com.example.data.computeOrderBilling
 import com.example.data.formatMinutesTo12Hour
 import com.example.data.formatPkr
+import com.example.services.AppLinkDomainState
+import com.example.services.AppLinksHelper
 import com.example.ui.components.AnimatedPrimaryButton
 import com.example.ui.components.BluetoothPrinterDialog
 import com.example.ui.components.TimeOfDayPickerDialog
@@ -88,6 +94,8 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
     val queuedExpenses by viewModel.queuedOfflineExpenses.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val appLinkState = remember(context) { AppLinksHelper.getDomainVerificationState(context) }
     val isOwnerRole = effectiveRole == UserRoleTier.OWNER
     val cfg = config ?: RestaurantConfig()
 
@@ -824,6 +832,82 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                             .fillMaxWidth()
                             .testTag("ctrl_public_url_input")
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Link, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(18.dp))
+                            Text(
+                                "Verified Android App Links",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = SmokedAmber
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (appLinkState == AppLinkDomainState.VERIFIED || appLinkState == AppLinkDomainState.USER_APPROVED) {
+                                CorianderGreen.copy(alpha = 0.16f)
+                            } else {
+                                SmokedAmber.copy(alpha = 0.16f)
+                            }
+                        ) {
+                            Text(
+                                text = appLinkState.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (appLinkState == AppLinkDomainState.VERIFIED || appLinkState == AppLinkDomainState.USER_APPROVED) {
+                                    CorianderGreen
+                                } else {
+                                    SmokedAmber
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        "Auto-verified HTTPS domain: ${AppLinksHelper.APP_LINK_HOST}. Table QR & Staff links open directly inside Oak & Smoke without a browser prompt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                AppLinksHelper.openAppLinkSystemSettings(context)
+                                    .onFailure { viewModel.showMessage(it.message ?: "Could not open App Link settings.") }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ctrl_open_app_link_settings_btn")
+                        ) {
+                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Link Settings")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AppLinksHelper.copyAssetLinksJsonToClipboard(context)
+                                    .onSuccess { viewModel.showMessage("Copied assetlinks.json for Play Console Deep Links.") }
+                                    .onFailure { viewModel.showMessage("Unable to copy assetlinks.json.") }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ctrl_copy_assetlinks_btn")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy AssetLinks")
+                        }
+                    }
                 }
             }
         }
@@ -887,10 +971,24 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                         Text("Auto-Update All Installed Devices", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        "Installed build on this device: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}). Devices automatically check Google Play In-App Updates on launch/resume, and PC Web Portals auto-refresh immediately.",
+                        "Installed build on this device: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE}). Devices automatically check Google Play In-App Updates on launch/resume, open your download link if sideloaded, and PC/iOS Web Portals auto-refresh immediately.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    OutlinedButton(
+                        onClick = {
+                            latestVersionCodeInput = BuildConfig.VERSION_CODE.toString()
+                            latestVersionNameInput = BuildConfig.VERSION_NAME
+                            forceUpdateRequired = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ctrl_fill_current_version_btn")
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Broadcast Current Build v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = latestVersionCodeInput,

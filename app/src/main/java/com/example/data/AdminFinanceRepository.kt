@@ -2050,9 +2050,9 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         incomingOrderAlarmSeconds: Long,
         autoPrintDailyReport: Boolean,
         publicDownloadUrl: String,
-        latestAppVersionCode: Long = 3L,
+        latestAppVersionCode: Long = 5L,
         minSupportedVersionCode: Long = 1L,
-        latestAppVersionName: String = "3.0",
+        latestAppVersionName: String = "5.0",
         updateReleaseNotes: String = "",
         forceUpdateRequired: Boolean = false
     ): Result<Unit> {
@@ -2083,7 +2083,7 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "publicDownloadUrl" to cleanUrl,
                     "latestAppVersionCode" to latestAppVersionCode.coerceIn(1L, 1000000L),
                     "minSupportedVersionCode" to minSupportedVersionCode.coerceIn(1L, 1000000L),
-                    "latestAppVersionName" to latestAppVersionName.trim().ifBlank { "3.0" }.take(32),
+                    "latestAppVersionName" to latestAppVersionName.trim().ifBlank { "5.0" }.take(32),
                     "updateReleaseNotes" to updateReleaseNotes.trim().take(300),
                     "forceUpdateRequired" to forceUpdateRequired,
                     "updatedAt" to FieldValue.serverTimestamp()

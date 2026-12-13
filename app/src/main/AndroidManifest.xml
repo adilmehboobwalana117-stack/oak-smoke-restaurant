@@ -82,14 +82,14 @@
                     android:scheme="oaksmoke" />
             </intent-filter>
 
-            <!-- Deep link for Table QR codes (HTTPS Web App URLs) -->
-            <intent-filter>
+            <!-- Verified Android App Links for Table QR, Staff Portal & Web App URLs -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="ais-pre-rhal5qnhshjimdwqb2v4io-756142993760.asia-southeast1.run.app"
-                    android:scheme="https" />
+                <data android:scheme="https" />
+                <data android:host="ais-pre-rhal5qnhshjimdwqb2v4io-756142993760.asia-southeast1.run.app" />
+                <data android:pathPrefix="/" />
             </intent-filter>
         </activity>
 

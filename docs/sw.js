@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oak-smoke-pc-pwa-v5';
+const CACHE_NAME = 'oak-smoke-pc-pwa-v6';
 const CORE_ASSETS = [
   './download.html',
   './app.html',

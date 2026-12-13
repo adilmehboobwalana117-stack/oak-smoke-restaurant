@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.oakandsmoke.hsplrk",
+      "sha256_cert_fingerprints": [
+        "2E:8D:37:C3:BF:DB:B3:24:81:4E:C3:6A:B9:E0:08:C1:D8:DD:DD:ED:7B:3A:49:2B:3B:BA:4B:FC:83:D8:ED:3A"
+      ]
+    }
+  }
+]

@@ -286,9 +286,9 @@ data class RestaurantConfig(
     val incomingOrderAlarmEnabled: Boolean = true,
     val incomingOrderAlarmSeconds: Long = 180L,
     val publicDownloadUrl: String = "",
-    val latestAppVersionCode: Long = 3L,
+    val latestAppVersionCode: Long = 5L,
     val minSupportedVersionCode: Long = 1L,
-    val latestAppVersionName: String = "3.0",
+    val latestAppVersionName: String = "5.0",
     val updateReleaseNotes: String = "",
     val forceUpdateRequired: Boolean = false,
     val restaurantOpenMinutes: Long = 720L,       // 12:00 PM

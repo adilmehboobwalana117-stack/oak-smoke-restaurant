@@ -44,3 +44,10 @@ If testers get **"App not available"** or **"Item not found"** on Google Play, v
 - Zero restricted storage, SMS, camera, background location, or `REQUEST_INSTALL_PACKAGES` permissions.
 - Monochrome vector notification icon (`ic_notification_flame.xml`).
 - In-app Privacy Policy viewer (accessible before and after sign-in) + In-app Account & Data Deletion flow.
+- Verified Android App Links enabled via `android:autoVerify="true"` on the HTTPS `<intent-filter>` in `AndroidManifest.xml`, plus `docs/.well-known/assetlinks.json`.
+
+## Play Console Deep Links (App Links Verification)
+1. Upload the updated AAB containing `android:autoVerify="true"` on the HTTPS intent filter.
+2. In Play Console → **Grow users → Deep links**, check the listed domain (`ais-pre-rhal5qnhshjimdwqb2v4io-756142993760.asia-southeast1.run.app`) and copy the Play App Signing SHA-256 fingerprint from **View assetlinks.json** (or tap **Copy AssetLinks** in **Owner → App Control** on a Play-installed phone).
+3. Ensure `https://<your-domain>/.well-known/assetlinks.json` (template included in `docs/.well-known/assetlinks.json`) includes your Play App Signing SHA-256 fingerprint and is served over HTTPS with `Content-Type: application/json` and no redirects.
+

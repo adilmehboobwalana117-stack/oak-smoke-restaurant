@@ -49,7 +49,8 @@ data class RemoteAppUpdateStatus(
     val mandatory: Boolean = false,
     val latestVersionCode: Int = BuildConfig.VERSION_CODE,
     val latestVersionName: String = BuildConfig.VERSION_NAME,
-    val releaseNotes: String = ""
+    val releaseNotes: String = "",
+    val fallbackDownloadUrl: String = ""
 )
 
 data class UpdateCheckDecision(
@@ -81,6 +82,7 @@ class AppAutoUpdateManager(private val appContext: Context) {
     private var cachedUpdateInfo: AppUpdateInfo? = null
     private var listenerRegistered = false
     private var hasAutoTriggeredRemoteVersion: Int = 0
+    private var lastFallbackDownloadUrl: String = ""
 
     private val _playState = MutableStateFlow(
         PlayUpdateUiState(
@@ -342,6 +344,9 @@ class AppAutoUpdateManager(private val appContext: Context) {
             return
         }
         hasAutoTriggeredRemoteVersion = remoteUpdate.latestVersionCode
+        if (remoteUpdate.fallbackDownloadUrl.isNotBlank()) {
+            lastFallbackDownloadUrl = remoteUpdate.fallbackDownloadUrl
+        }
 
         val info = cachedUpdateInfo
         if (info != null &&
@@ -363,18 +368,18 @@ class AppAutoUpdateManager(private val appContext: Context) {
             }
         }
 
-        // Hold on update required gate and immediately open Google Play update page once
+        // Hold on update required gate and immediately open Google Play or configured download URL
         _playState.value = _playState.value.copy(
             phase = StartupUpdatePhase.UPDATE_REQUIRED_RETRY,
             updateAvailableOnPlay = true,
             statusMessage = "Updating to Oak & Smoke v${remoteUpdate.latestVersionName}..."
         )
-        openPlayStoreUpdate(context)
+        openUpdateDestination(context, remoteUpdate.fallbackDownloadUrl)
     }
 
     /**
      * Triggered when user taps "Continue Update" on the Update Required screen or banner.
-     * Uses Play In-App Immediate Update if available; otherwise opens the official Google Play Store listing.
+     * Uses Play In-App Immediate Update if available; otherwise opens Google Play Store or configured download link.
      */
     fun triggerManualUpdateOrOpenStore(
         context: Context,
@@ -406,7 +411,7 @@ class AppAutoUpdateManager(private val appContext: Context) {
                 return
             }
         }
-        openPlayStoreUpdate(context)
+        openUpdateDestination(context, lastFallbackDownloadUrl)
     }
 
     fun completeUpdateNow() {
@@ -519,8 +524,23 @@ class AppAutoUpdateManager(private val appContext: Context) {
                 mandatory = isMandatory,
                 latestVersionCode = latestCode,
                 latestVersionName = config.latestAppVersionName.ifBlank { "$latestCode.0" },
-                releaseNotes = config.updateReleaseNotes.trim()
+                releaseNotes = config.updateReleaseNotes.trim(),
+                fallbackDownloadUrl = config.publicDownloadUrl.trim()
             )
+        }
+
+        fun openUpdateDestination(context: Context, fallbackDownloadUrl: String = "") {
+            val cleanUrl = fallbackDownloadUrl.trim()
+            if (cleanUrl.startsWith("https://")) {
+                try {
+                    val urlIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(urlIntent)
+                    return
+                } catch (_: Exception) {
+                }
+            }
+            openPlayStoreUpdate(context)
         }
 
         fun openPlayStoreUpdate(context: Context) {

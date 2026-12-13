@@ -92,6 +92,7 @@ import com.example.data.UserRoleTier
 import com.example.data.evaluateStaffAppAccess
 import com.example.services.AppAutoUpdateManager
 import com.example.services.AppDownloadTarget
+import com.example.services.AppLinksHelper
 import com.example.services.AppPwaQrService
 import com.example.services.IncomingOrderAlarmController
 import com.example.services.LiveOrderAlertService
@@ -269,15 +270,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingTableIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        val isStaffDeepLink = (uri.scheme.equals("oaksmoke", ignoreCase = true) && uri.host.equals("staff", ignoreCase = true)) ||
-            uri.getQueryParameter("portal").equals("staff", ignoreCase = true)
-        if (isStaffDeepLink) {
+        val route = AppLinksHelper.parseIncomingAppLink(intent?.data)
+        if (route.openStaffPortal) {
             _staffPortalRequested.value = true
         }
-        val parsed = TableQrService.parseTableFromUri(uri)
-        if (parsed != null) {
-            _scannedTableLabel.value = parsed.tableLabel
+        if (route.tableLabel != null) {
+            _scannedTableLabel.value = route.tableLabel
         }
     }
 }

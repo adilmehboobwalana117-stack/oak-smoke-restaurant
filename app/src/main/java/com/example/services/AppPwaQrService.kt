@@ -253,19 +253,51 @@ object AppPwaQrService {
     }
 
     /**
-     * Opens the Oak & Smoke Web PWA or Android App download URL in the system browser
-     * so users can install the PWA ("Add to Home Screen") or download the app.
+     * Opens the Oak & Smoke Web PWA or Android App download URL in an external browser
+     * without looping back into our own verified Android App Link handler.
      */
     fun openPwaDownload(context: Context, url: String = PWA_APP_URL): Result<Unit> {
         return try {
             markPwaActionTaken(context)
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val parsedUri = Uri.parse(url)
+            val browserIntent = Intent(Intent.ACTION_VIEW, parsedUri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            val externalBrowserPackage = findExternalBrowserPackage(context)
+            if (!externalBrowserPackage.isNullOrBlank()) {
+                browserIntent.setPackage(externalBrowserPackage)
+            }
+            try {
+                context.startActivity(browserIntent)
+            } catch (_: Exception) {
+                browserIntent.setPackage(null)
+                context.startActivity(browserIntent)
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private fun findExternalBrowserPackage(context: Context): String? {
+        return try {
+            val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.queryIntentActivities(
+                    probeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            candidates
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull { pkg -> pkg.isNotBlank() && pkg != context.packageName }
+        } catch (_: Exception) {
+            null
         }
     }
 
