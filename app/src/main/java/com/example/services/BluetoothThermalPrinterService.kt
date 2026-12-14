@@ -35,9 +35,14 @@ data class PairedBluetoothPrinter(
 
 /**
  * 100% Offline Bluetooth Classic SPP (ESC/POS) Thermal Printer Service.
- * Supports 58mm (32-col) and 80mm (48-col) thermal receipt printers with zero internet required.
+ * Supports 58mm (32-col), 76mm (42-col), and 80mm (48-col) thermal receipt printers with zero internet required.
  */
 object BluetoothThermalPrinterService {
+    fun columnsForWidthMm(paperWidthMm: Int): Int = when {
+        paperWidthMm <= 58 -> 32
+        paperWidthMm in 59..77 -> 42
+        else -> 48
+    }
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     // ESC/POS byte commands
@@ -85,7 +90,7 @@ object BluetoothThermalPrinterService {
     }
 
     suspend fun printTestSlip(context: Context, printer: SavedThermalPrinter): Result<Unit> {
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val bytes = buildEscPosPayload {
             write(CMD_ALIGN_CENTER)
             write(CMD_BOLD_ON)
@@ -114,7 +119,7 @@ object BluetoothThermalPrinterService {
     ): Result<Unit> {
         val printer = printerOverride ?: OfflinePosVault.loadPrinterPreference(context)
             ?: return Result.failure(IllegalStateException("No Bluetooth thermal printer selected. Tap Printer Setup first."))
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val orderType = OrderType.fromRaw(order.orderType)
         val bytes = buildEscPosPayload {
             write(CMD_ALIGN_CENTER)
@@ -165,7 +170,7 @@ object BluetoothThermalPrinterService {
     ): Result<Unit> {
         val printer = printerOverride ?: OfflinePosVault.loadPrinterPreference(context)
             ?: return Result.failure(IllegalStateException("No Bluetooth thermal printer selected. Tap Printer Setup first."))
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val orderType = OrderType.fromRaw(order.orderType)
         val bytes = buildEscPosPayload {
             write(CMD_ALIGN_CENTER)
@@ -245,7 +250,7 @@ object BluetoothThermalPrinterService {
     ): Result<Unit> {
         val printer = printerOverride ?: OfflinePosVault.loadPrinterPreference(context)
             ?: return Result.failure(IllegalStateException("No Bluetooth thermal printer selected. Tap Printer Setup first."))
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val bytes = buildEscPosPayload {
             write(CMD_ALIGN_CENTER)
             write(CMD_BOLD_ON)
@@ -325,7 +330,7 @@ object BluetoothThermalPrinterService {
     ): Result<Unit> {
         val printer = printerOverride ?: OfflinePosVault.loadPrinterPreference(context)
             ?: return Result.failure(IllegalStateException("No Bluetooth thermal printer selected. Tap Printer Setup first."))
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val cycleLabel = SalaryCycle.fromRaw(payout.payCycle).displayLabel.uppercase(Locale.US)
         val statusLabel = SalaryPayoutStatus.fromRaw(payout.paymentStatus).displayLabel
         val methodLabel = SalaryPaymentMethod.fromRaw(payout.paymentMethod).displayLabel
@@ -384,7 +389,7 @@ object BluetoothThermalPrinterService {
     ): Result<Unit> {
         val printer = printerOverride ?: OfflinePosVault.loadPrinterPreference(context)
             ?: return Result.failure(IllegalStateException("No Bluetooth thermal printer selected. Tap Printer Setup first."))
-        val cols = if (printer.paperWidthMm >= 80) 48 else 32
+        val cols = columnsForWidthMm(printer.paperWidthMm)
         val bytes = buildEscPosPayload {
             write(CMD_ALIGN_CENTER)
             write(CMD_BOLD_ON)

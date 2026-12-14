@@ -299,9 +299,16 @@ data class RestaurantConfig(
     val staffAutoLockEnabled: Boolean = true,
     val staffAutoLockGraceMinutes: Long = 60L,    // Auto-lock 1 hour after close
     val staffRequireOwnerTimePermission: Boolean = false,
+    val restaurantPhoneNumber: String = DEFAULT_RESTAURANT_PHONE_NUMBER,
+    val ownerWhatsAppNumber: String = DEFAULT_OWNER_WHATSAPP_NUMBER,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    companion object {
+        const val DEFAULT_RESTAURANT_PHONE_NUMBER: String = "+923064621122"
+        const val DEFAULT_OWNER_WHATSAPP_NUMBER: String = "+923070666586"
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

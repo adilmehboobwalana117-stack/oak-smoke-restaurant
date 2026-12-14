@@ -271,7 +271,9 @@
       const customIosUrl = safeHttps(params.get('ios'));
       const forcedPlatform = (params.get('platform') || '').toLowerCase();
       const portalMode = (params.get('portal') || '').toLowerCase();
+      const qrVersionParam = (params.get('v') || '').replace(/[^0-9.]/g, '').slice(0, 12);
       const isStaffPortal = portalMode === 'staff';
+      const vSuffix = qrVersionParam ? ('&v=' + encodeURIComponent(qrVersionParam)) : '';
 
       const ua = navigator.userAgent || '';
       const isIos = forcedPlatform === 'ios' || (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
@@ -290,6 +292,9 @@
       const iosSteps = document.getElementById('ios-steps');
       const stack = document.getElementById('action-buttons');
 
+      if (qrVersionParam && portalBadge && !isStaffPortal) {
+        portalBadge.textContent = 'Latest Build v' + qrVersionParam + ' · 1-Click Install';
+      }
       btnAndroid.href = customAndroidUrl;
       if (customIosUrl) {
         btnIos.href = customIosUrl;
@@ -297,7 +302,7 @@
         btnIos.rel = 'noopener';
         btnIosLabel.textContent = '1-Click Download for iPhone & iPad (App Store)';
       } else {
-        btnIos.href = isStaffPortal ? './app.html?install=ios&portal=staff#pos' : './app.html?install=ios';
+        btnIos.href = isStaffPortal ? ('./app.html?install=ios&portal=staff' + vSuffix + '#pos') : ('./app.html?install=ios' + vSuffix);
       }
 
       if (isStaffPortal) {

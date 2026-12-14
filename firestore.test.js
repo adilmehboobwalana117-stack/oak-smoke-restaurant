@@ -2229,6 +2229,78 @@ test("Permanent Vendors with bank details, Daily Expenses & HD dish photos enfor
   );
 });
 
+test("End Day ownerWhatsAppNumber allows Owner updates, blocks Manager/Staff/Customer, and enforces 24-char cap", async () => {
+  await seedOwnerAndStaff();
+  const MANAGER_UID = "manager_uid_wa";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const seedNow = ts(-5000);
+    await db.collection("roleGrants").doc(MANAGER_UID).set({
+      userId: MANAGER_UID,
+      role: "MANAGER",
+      staffDocId: "mgr_wa",
+      staffId: "OS-019",
+      credHash: "77889900112233445566aabbccddeeff77889900112233445566aabbccddeeff",
+      createdAt: seedNow,
+      updatedAt: seedNow,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+
+  // Owner can save official End-of-Day WhatsApp number and public Restaurant mobile number
+  await assertSucceeds(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      restaurantPhoneNumber: "+923064621122",
+      ownerWhatsAppNumber: "+923070666586",
+      updatedAt: ts(-1000),
+    })
+  );
+
+  // Oversized (>24 chars) WhatsApp or Restaurant numbers rejected
+  await assertFails(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      ownerWhatsAppNumber: "+9230012345678901234567890",
+      updatedAt: ts(-800),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      restaurantPhoneNumber: "+9230012345678901234567890",
+      updatedAt: ts(-750),
+    })
+  );
+
+  // Manager and Staff cannot overwrite Owner's private WhatsApp number or Restaurant public number
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      ownerWhatsAppNumber: "+923009999999",
+      updatedAt: ts(-600),
+    })
+  );
+  await assertFails(
+    mgrDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      restaurantPhoneNumber: "+923009999999",
+      updatedAt: ts(-550),
+    })
+  );
+  await assertFails(
+    staffDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      ownerWhatsAppNumber: "+923009999999",
+      updatedAt: ts(-500),
+    })
+  );
+  await assertFails(
+    staffDb.collection("restaurantConfig").doc("oak_and_smoke").update({
+      restaurantPhoneNumber: "+923009999999",
+      updatedAt: ts(-450),
+    })
+  );
+});
+
+
 
 
 

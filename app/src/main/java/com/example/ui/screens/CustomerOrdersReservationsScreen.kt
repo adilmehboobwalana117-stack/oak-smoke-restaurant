@@ -114,7 +114,8 @@ import java.util.Locale
 @Composable
 fun CustomerOrdersReservationsScreen(
     viewModel: RestaurantViewModel,
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    onNavigateToMenu: () -> Unit = {}
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val tabs = listOf("Live Orders", "Reserve Table", "Loyalty & Reviews")
@@ -136,7 +137,7 @@ fun CustomerOrdersReservationsScreen(
         }
 
         when (selectedTab) {
-            0 -> CustomerOrdersTab(viewModel)
+            0 -> CustomerOrdersTab(viewModel = viewModel, onNavigateToMenu = onNavigateToMenu)
             1 -> CustomerReservationsTab(viewModel)
             else -> CustomerLoyaltyFeedbackTab(viewModel)
         }
@@ -144,7 +145,10 @@ fun CustomerOrdersReservationsScreen(
 }
 
 @Composable
-private fun CustomerOrdersTab(viewModel: RestaurantViewModel) {
+private fun CustomerOrdersTab(
+    viewModel: RestaurantViewModel,
+    onNavigateToMenu: () -> Unit
+) {
     val context = LocalContext.current
     val orders by viewModel.customerOrders.collectAsStateWithLifecycle()
 
@@ -176,6 +180,11 @@ private fun CustomerOrdersTab(viewModel: RestaurantViewModel) {
                         OrderPrintService.printCustomerBill(context, order).onFailure {
                             viewModel.showMessage(it.message ?: "Unable to print bill")
                         }
+                    },
+                    onReorder = {
+                        if (viewModel.reorderFromOrder(order) > 0) {
+                            onNavigateToMenu()
+                        }
                     }
                 )
             }
@@ -183,11 +192,13 @@ private fun CustomerOrdersTab(viewModel: RestaurantViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomerOrderCard(
     order: OrderRecord,
     onCancel: () -> Unit,
-    onPrintBill: () -> Unit
+    onPrintBill: () -> Unit,
+    onReorder: () -> Unit
 ) {
     val status = OrderStatus.fromRaw(order.status)
     val orderType = OrderType.fromRaw(order.orderType)
@@ -346,7 +357,23 @@ private fun CustomerOrderCard(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (order.itemsDetail.isNotBlank() && (status == OrderStatus.DELIVERED || status == OrderStatus.CANCELLED)) {
+                        Button(
+                            onClick = onReorder,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SmokedAmber,
+                                contentColor = CharcoalDeep
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("customer_reorder_${order.id}")
+                        ) {
+                            Text("Reorder", fontWeight = FontWeight.Bold)
+                        }
+                    }
                     OutlinedButton(
                         onClick = onPrintBill,
                         border = BorderStroke(1.dp, SmokedAmber),

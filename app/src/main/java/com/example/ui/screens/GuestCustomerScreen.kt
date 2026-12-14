@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -33,6 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Loyalty
@@ -103,15 +108,22 @@ import com.example.data.CartLine
 import com.example.data.MenuCategory
 import com.example.data.MenuItem
 import com.example.data.OakAndSmokeSeeds
+import com.example.data.OfflinePosVault
 import com.example.data.SeatingZone
 import com.example.data.SpiceLevel
 import com.example.data.cartItemKey
 import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCartLines
+import com.example.data.resolveCategoryDisplayLabel
 import com.example.services.AppDownloadTarget
 import com.example.services.AppPwaQrService
+import com.example.services.EndDayWhatsAppService
+import com.example.ui.components.AllCategoriesFrontPageGrid
 import com.example.ui.components.AppScreenshotsGallerySheet
+import com.example.ui.components.AutoSlidingDishReelBanner
+import com.example.ui.components.DishQuickSelectSheet
+import com.example.ui.components.FrontPageCategoryTile
 import com.example.ui.components.PrivacyAndScreenshotsCard
 import com.example.ui.components.PrivacyPolicySheet
 import com.example.ui.components.PwaDownloadAndQrModal
@@ -120,8 +132,8 @@ import com.example.ui.components.SelectOrScanTableSheet
 import com.example.ui.components.SmokedCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TopBarQrPwaActionButton
-import com.example.ui.components.TopInstalledPwaQrStrip
 import com.example.ui.components.pulsingButtonGlow
+import com.example.ui.components.resolveCategoryFallbackImageKey
 import com.example.ui.components.resolveDishDrawable
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
@@ -165,7 +177,6 @@ fun GuestCustomerShell(
     var lastAuthError by remember { mutableStateOf<String?>(null) }
     var showGuestCheckoutSheet by remember { mutableStateOf(false) }
     var showTableSelectorSheet by remember { mutableStateOf(false) }
-    var showTopPwaQrStrip by remember { mutableStateOf(true) }
     var showPwaQrModal by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showScreenshotsGallery by remember { mutableStateOf(false) }
@@ -358,17 +369,6 @@ fun GuestCustomerShell(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val activePublicQrUrl = remember(context) {
-                        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.PUBLIC_DOWNLOAD)
-                    }
-                    TopInstalledPwaQrStrip(
-                        visible = showTopPwaQrStrip,
-                        qrUrl = activePublicQrUrl,
-                        onOpenQrModal = { showPwaQrModal = true },
-                        onDownloadPwa = { showPwaQrModal = true },
-                        onDismiss = { showTopPwaQrStrip = false },
-                        modifier = Modifier.widthIn(max = maxContentWidth)
-                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -565,8 +565,28 @@ private fun GuestMenuTab(
     onOpenOfflinePos: () -> Unit,
     onRequestSignIn: () -> Unit
 ) {
+    val context = LocalContext.current
+    val guestCategories = remember(context) {
+        OfflinePosVault.loadCachedCategories(context).ifEmpty {
+            MenuCategory.entries.mapIndexed { index, cat ->
+                com.example.data.MenuCategoryRecord(
+                    id = cat.name.lowercase(),
+                    code = cat.name,
+                    displayLabel = cat.displayLabel,
+                    displayOrder = index.toLong()
+                )
+            }
+        }
+    }
     var selectedFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedReelDish by remember { mutableStateOf<MenuItem?>(null) }
+    val publicRestaurantPhone = remember(context) {
+        OfflinePosVault.loadRestaurantPhoneNumber(context)
+    }
+    val normalizedRestaurantWa = remember(publicRestaurantPhone) {
+        EndDayWhatsAppService.normalizeWhatsAppPhone(publicRestaurantPhone)
+    }
 
     val specials = remember(catalog) { catalog.filter { it.dailySpecial && it.available } }
     val filteredItems by remember(catalog, selectedFilter, searchQuery) {
@@ -645,6 +665,107 @@ private fun GuestMenuTab(
                             )
                         }
                     }
+                }
+            }
+
+            // Public Restaurant Helpline Strip (NEVER exposes Owner's private WhatsApp number)
+            if (normalizedRestaurantWa.isNotBlank()) {
+                item {
+                    SmokedCard(borderColor = CorianderGreen.copy(alpha = 0.55f)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Restaurant Helpline (Call / WhatsApp)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = publicRestaurantPhone,
+                                    style = MonoPriceStyle,
+                                    color = SmokedAmber
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val waUrl = EndDayWhatsAppService.buildWhatsAppUrl(
+                                            normalizedRestaurantWa,
+                                            "Assalam-o-Alaikum Oak & Smoke Hasilpur! I have a question about the menu/order."
+                                        )
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(waUrl))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } catch (_: Exception) {
+                                            // Ignore if WhatsApp is not installed
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, CorianderGreen),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("guest_whatsapp_restaurant_btn")
+                                ) {
+                                    Icon(Icons.Filled.Chat, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("WhatsApp", color = CorianderGreen, style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$normalizedRestaurantWa"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } catch (_: Exception) {
+                                            // Ignore if dialer unavailable
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, SmokedAmber),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("guest_call_restaurant_btn")
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Call Restaurant", color = SmokedAmber, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact Continuous Video-Like Auto-Sliding Dish Reel (ALL available dishes)
+            if (catalog.any { it.available }) {
+                item(key = "guest_auto_sliding_dish_reel") {
+                    AutoSlidingDishReelBanner(
+                        dishes = catalog,
+                        categories = guestCategories,
+                        cartQuantities = cartQuantities,
+                        onSelectDish = { dish -> selectedReelDish = dish },
+                        onQuickAddDish = { dish ->
+                            val firstVariety = dish.parsedVarieties().first()
+                            onIncrementCart(cartItemKey(dish.id, firstVariety.label))
+                        }
+                    )
                 }
             }
 
@@ -840,6 +961,16 @@ private fun GuestMenuTab(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Search Mutton Karahi, Seekh Kebabs, Platters...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search menu") },
+                    trailingIcon = if (searchQuery.isNotBlank()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("guest_clear_search_btn")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -849,21 +980,58 @@ private fun GuestMenuTab(
             }
 
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val chips = listOf("ALL" to "All Menu", "SPECIALS" to "Daily Specials") +
-                        MenuCategory.entries.map { it.name to it.displayLabel }
-                    items(chips) { (key, label) ->
-                        FilterChip(
-                            selected = selectedFilter == key,
-                            onClick = { selectedFilter = key },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SmokedAmber,
-                                selectedLabelColor = CharcoalDeep
+                SectionHeader(
+                    title = "All Menu Categories",
+                    subtitle = "All ${guestCategories.size} categories visible on one front page — tap any category"
+                )
+            }
+
+            item {
+                val categoryTiles = remember(catalog, guestCategories, specials.size) {
+                    buildList {
+                        add(
+                            FrontPageCategoryTile(
+                                key = "ALL",
+                                label = "All Menu",
+                                dishCount = catalog.size,
+                                fallbackImageKey = "hero"
                             )
                         )
+                        if (specials.isNotEmpty()) {
+                            add(
+                                FrontPageCategoryTile(
+                                    key = "SPECIALS",
+                                    label = "Daily Specials",
+                                    dishCount = specials.size,
+                                    photoBase64 = specials.firstOrNull { it.photoBase64.isNotBlank() }?.photoBase64.orEmpty(),
+                                    fallbackImageKey = specials.firstOrNull()?.imageKey ?: "karahi"
+                                )
+                            )
+                        }
+                        guestCategories.forEach { cat ->
+                            val catDishes = catalog.filter { it.category.equals(cat.code, ignoreCase = true) }
+                            val fallbackPhoto = cat.photoBase64.ifBlank {
+                                catDishes.firstOrNull { it.photoBase64.isNotBlank() }?.photoBase64.orEmpty()
+                            }
+                            val fallbackKey = catDishes.firstOrNull()?.imageKey
+                                ?: resolveCategoryFallbackImageKey(cat.code)
+                            add(
+                                FrontPageCategoryTile(
+                                    key = cat.code,
+                                    label = cat.displayLabel,
+                                    dishCount = catDishes.size,
+                                    photoBase64 = fallbackPhoto,
+                                    fallbackImageKey = fallbackKey
+                                )
+                            )
+                        }
                     }
                 }
+                AllCategoriesFrontPageGrid(
+                    tiles = categoryTiles,
+                    selectedKey = selectedFilter,
+                    onSelect = { selectedFilter = it }
+                )
             }
 
             items(filteredItems, key = { "g_dish_${it.id}" }) { dish ->
@@ -940,6 +1108,17 @@ private fun GuestMenuTab(
                 }
             }
         }
+    }
+
+    selectedReelDish?.let { dish ->
+        DishQuickSelectSheet(
+            dish = dish,
+            categoryLabel = resolveCategoryDisplayLabel(dish.category, guestCategories),
+            cartQuantities = cartQuantities,
+            onIncrementKey = onIncrementCart,
+            onDecrementKey = onDecrementCart,
+            onDismiss = { selectedReelDish = null }
+        )
     }
 }
 

@@ -83,6 +83,7 @@ import com.example.data.ExpenseEntry
 import com.example.data.ExpensePaymentStatus
 import com.example.data.MenuCategoryRecord
 import com.example.data.MenuItem
+import com.example.data.OfflinePosVault
 import com.example.data.OrderType
 import com.example.data.PermanentVendor
 import com.example.data.SpiceLevel
@@ -92,6 +93,7 @@ import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCategoryDisplayLabel
 import com.example.services.BluetoothThermalPrinterService
+import com.example.services.EndDayWhatsAppService
 import com.example.services.FinancialReportService
 import com.example.services.OrderPrintService
 import com.example.services.ReportPeriod
@@ -105,6 +107,8 @@ import com.example.ui.components.DailyExpensesPaymentMethodCard
 import com.example.ui.components.DishPhotoImage
 import com.example.ui.components.DishPictureAttachmentCard
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.EndDayClosingCard
+import com.example.ui.components.EndDayClosingDialog
 import com.example.ui.components.ExpenseEntryReportCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LogDailyExpenseWithVendorDialog
@@ -211,7 +215,12 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
     var deletingVendor by remember { mutableStateOf<PermanentVendor?>(null) }
     var settlingExpense by remember { mutableStateOf<ExpenseEntry?>(null) }
     var showPrinterDialog by remember { mutableStateOf(false) }
+    var showEndDayDialog by remember { mutableStateOf(false) }
 
+    val savedOwnerWhatsApp = remember(config?.ownerWhatsAppNumber, showEndDayDialog) {
+        config?.ownerWhatsAppNumber?.trim().orEmpty()
+            .ifBlank { OfflinePosVault.loadOwnerWhatsAppNumber(context) }
+    }
     val activeReport = if (selectedPeriod == ReportPeriod.DAILY) dailyReport else monthlyReport
     val displayedExpenses = if (showAllTimeExpenses) expenses else activeReport.filteredExpenses
     val lowStockCount = inventory.count { it.isLowStock() }
@@ -315,6 +324,15 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        // End Day Button — Send Daily Report on Owner WhatsApp
+        item {
+            EndDayClosingCard(
+                dailyReport = dailyReport,
+                savedOwnerWhatsApp = savedOwnerWhatsApp,
+                onOpenEndDayDialog = { showEndDayDialog = true }
+            )
         }
 
         // Monthly Trends Chart
@@ -677,6 +695,46 @@ private fun OwnerAnalyticsAndReportsTab(viewModel: RestaurantViewModel) {
                 showPrinterDialog = false
             },
             onMessage = { viewModel.showMessage(it) }
+        )
+    }
+
+    if (showEndDayDialog) {
+        EndDayClosingDialog(
+            dailyReport = dailyReport,
+            initialOwnerWhatsApp = savedOwnerWhatsApp,
+            canEditOwnerConfigNumber = effectiveRole == UserRoleTier.OWNER,
+            showCloseStoreToggle = true,
+            defaultAutoPrint = config?.autoPrintDailyReport ?: false,
+            onConfirmEndDay = { ownerPhone, closeStore, alsoPrint, closingNote ->
+                viewModel.saveOwnerWhatsAppForEndDay(ownerPhone)
+                if (closeStore) {
+                    viewModel.closeStoreForEndDay()
+                }
+                val todayOrders = allOrders.filter {
+                    val created = it.createdAt?.toDate()
+                    created != null &&
+                        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(created) == dailyReport.periodKey
+                }
+                val reportMsg = EndDayWhatsAppService.buildEndOfDayWhatsAppReport(
+                    snapshot = dailyReport,
+                    todayOrders = todayOrders,
+                    closedByLabel = roleLabel,
+                    lowStockCount = lowStockCount,
+                    closingNotes = closingNote
+                )
+                EndDayWhatsAppService.sendReportToOwnerWhatsApp(context, ownerPhone, reportMsg)
+                    .onSuccess { viewModel.showMessage("End Day report opened in Owner's WhatsApp!") }
+                    .onFailure { viewModel.showMessage(it.message ?: "Could not open WhatsApp.") }
+                if (alsoPrint) {
+                    FinancialReportService.printFinancialReport(context, dailyReport)
+                }
+                showEndDayDialog = false
+            },
+            onSharePdfReport = {
+                showEndDayDialog = false
+                FinancialReportService.shareReportFile(context, dailyReport, isPdf = true)
+            },
+            onDismiss = { showEndDayDialog = false }
         )
     }
 

@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -93,10 +95,13 @@ import com.example.data.parsedVarieties
 import com.example.data.resolveCartLines
 import com.example.data.todayDateKey
 import com.example.services.BluetoothThermalPrinterService
+import com.example.services.EndDayWhatsAppService
 import com.example.services.FinancialReportService
 import com.example.services.OrderPrintService
 import com.example.services.ReportPeriod
 import com.example.ui.components.BluetoothPrinterDialog
+import com.example.ui.components.EndDayClosingCard
+import com.example.ui.components.EndDayClosingDialog
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -421,6 +426,7 @@ private fun OfflineStaffUnlockView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflineTakeOrderTab(
     menuItems: List<com.example.data.MenuItem>,
@@ -569,16 +575,18 @@ private fun OfflineTakeOrderTab(
                 )
             }
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item {
-                    FilterChip(
-                        selected = selectedCategory == "ALL",
-                        onClick = { selectedCategory = "ALL" },
-                        label = { Text("All") },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SmokedAmber, selectedLabelColor = CharcoalDeep)
-                    )
-                }
-                items(categories, key = { it.id }) { cat ->
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilterChip(
+                    selected = selectedCategory == "ALL",
+                    onClick = { selectedCategory = "ALL" },
+                    label = { Text("All") },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SmokedAmber, selectedLabelColor = CharcoalDeep)
+                )
+                categories.forEach { cat ->
                     FilterChip(
                         selected = selectedCategory == cat.code,
                         onClick = { selectedCategory = cat.code },
@@ -909,8 +917,15 @@ private fun OfflineReportsTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var period by remember { mutableStateOf(ReportPeriod.DAILY) }
+    var showEndDayDialog by remember { mutableStateOf(false) }
     val snapshot = remember(period, orders, expenses) {
         FinancialReportService.buildSnapshot(period, orders, expenses, emptyList())
+    }
+    val dailySnapshot = remember(orders, expenses) {
+        FinancialReportService.buildSnapshot(ReportPeriod.DAILY, orders, expenses, emptyList())
+    }
+    val cachedOwnerWhatsApp = remember(showEndDayDialog) {
+        OfflinePosVault.loadOwnerWhatsAppNumber(context)
     }
 
     LazyColumn(
@@ -918,6 +933,14 @@ private fun OfflineReportsTab(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
+            EndDayClosingCard(
+                dailyReport = dailySnapshot,
+                savedOwnerWhatsApp = cachedOwnerWhatsApp,
+                onOpenEndDayDialog = { showEndDayDialog = true }
+            )
+        }
+
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReportPeriod.entries.forEach { p ->
@@ -1063,6 +1086,37 @@ private fun OfflineReportsTab(
                 }
             }
         }
+    }
+
+    if (showEndDayDialog) {
+        EndDayClosingDialog(
+            dailyReport = dailySnapshot,
+            initialOwnerWhatsApp = cachedOwnerWhatsApp,
+            canEditOwnerConfigNumber = true,
+            showCloseStoreToggle = false,
+            defaultAutoPrint = false,
+            onConfirmEndDay = { ownerPhone, _, alsoPrint, closingNote ->
+                OfflinePosVault.saveOwnerWhatsAppNumber(context, ownerPhone)
+                val reportMsg = EndDayWhatsAppService.buildEndOfDayWhatsAppReport(
+                    snapshot = dailySnapshot,
+                    todayOrders = orders,
+                    closedByLabel = "Offline POS Desk",
+                    closingNotes = closingNote
+                )
+                EndDayWhatsAppService.sendReportToOwnerWhatsApp(context, ownerPhone, reportMsg)
+                    .onSuccess { onMessage("End Day report opened in Owner's WhatsApp!") }
+                    .onFailure { onMessage(it.message ?: "Could not open WhatsApp.") }
+                if (alsoPrint) {
+                    FinancialReportService.printFinancialReport(context, dailySnapshot)
+                }
+                showEndDayDialog = false
+            },
+            onSharePdfReport = {
+                showEndDayDialog = false
+                FinancialReportService.shareReportFile(context, dailySnapshot, isPdf = true)
+            },
+            onDismiss = { showEndDayDialog = false }
+        )
     }
 }
 

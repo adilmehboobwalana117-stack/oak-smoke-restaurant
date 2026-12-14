@@ -9,10 +9,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,17 +32,19 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,16 +56,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.OfflinePosVault
+import com.example.data.PrinterPaperSize
 import com.example.data.SavedThermalPrinter
 import com.example.services.BluetoothThermalPrinterService
 import com.example.services.PairedBluetoothPrinter
 import kotlinx.coroutines.launch
 
 /**
- * Reusable Offline Bluetooth ESC/POS Thermal Printer Setup Dialog.
- * Works with zero internet connection: lists Android paired Bluetooth 58mm/80mm thermal printers,
- * saves selection + auto-print KOT preference into OfflinePosVault, and runs offline Test Print.
+ * Reusable Printer & Paper Size Setup Dialog.
+ * Works 100% OFFLINE:
+ * - Lets users choose paper size (58mm, 76mm, 80mm thermal rolls, A5, or A4) for ALL prints
+ *   (Bluetooth thermal, Wi-Fi/USB System Print, KOTs, Customer Bills, and Daily Reports).
+ * - Lists paired Bluetooth ESC/POS thermal printers, saves auto-print KOT preference, and runs offline Test Print.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BluetoothPrinterDialog(
     currentPrinter: SavedThermalPrinter?,
@@ -86,7 +94,9 @@ fun BluetoothPrinterDialog(
     var statusError by remember { mutableStateOf<String?>(null) }
     var selectedAddress by remember { mutableStateOf(currentPrinter?.address.orEmpty()) }
     var selectedName by remember { mutableStateOf(currentPrinter?.name.orEmpty()) }
-    var paperWidthMm by remember { mutableIntStateOf(currentPrinter?.paperWidthMm ?: 58) }
+    var selectedPaperSize by remember {
+        mutableStateOf(OfflinePosVault.loadPrinterPaperSize(context))
+    }
     var autoPrintKot by remember { mutableStateOf(currentPrinter?.autoPrintKot ?: false) }
     var isTesting by remember { mutableStateOf(false) }
 
@@ -95,7 +105,7 @@ fun BluetoothPrinterDialog(
             .onSuccess { list ->
                 pairedDevices = list
                 statusError = if (list.isEmpty()) {
-                    "No paired Bluetooth devices found. Pair your 58mm/80mm thermal printer in Android Bluetooth Settings first."
+                    "No paired Bluetooth printers found. You can still save your Paper Size below for Wi-Fi, USB & PDF printing."
                 } else null
             }
             .onFailure { err ->
@@ -108,7 +118,7 @@ fun BluetoothPrinterDialog(
     ) { granted ->
         hasBtPermission = granted
         if (granted) refreshPairedList()
-        else statusError = "Bluetooth permission denied. Allow Nearby Devices permission to connect your thermal printer."
+        else statusError = "Bluetooth permission denied. Allow Nearby Devices permission to connect a Bluetooth printer (Paper Size still works for Wi-Fi/USB/PDF)."
     }
 
     LaunchedEffect(hasBtPermission) {
@@ -119,8 +129,8 @@ fun BluetoothPrinterDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                Icons.Default.Bluetooth,
-                contentDescription = "Bluetooth Thermal Printer",
+                Icons.Default.Print,
+                contentDescription = "Printer and Paper Size Setup",
                 tint = MaterialTheme.colorScheme.primary
             )
         },
@@ -130,7 +140,11 @@ fun BluetoothPrinterDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Offline Thermal Printer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Printer & Paper Size",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
                 IconButton(
                     onClick = {
                         if (hasBtPermission) refreshPairedList()
@@ -147,10 +161,67 @@ fun BluetoothPrinterDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Works 100% OFFLINE (no internet needed). Select a paired 58mm or 80mm ESC/POS Bluetooth receipt printer.",
+                    "Choose your printer paper size (applies to KOT, Bills, Reports, Wi-Fi/USB & Bluetooth thermal printers).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                // Paper size selector (58mm, 76mm, 80mm, A5, A4)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Printer Paper Size",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PrinterPaperSize.entries.forEach { size ->
+                            val isChosen = selectedPaperSize == size
+                            FilterChip(
+                                selected = isChosen,
+                                onClick = { selectedPaperSize = size },
+                                label = {
+                                    Text(
+                                        size.shortLabel,
+                                        fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("bt_paper_${size.shortLabel.lowercase()}_chip")
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Text(
+                                "${selectedPaperSize.displayLabel} · ${selectedPaperSize.subtitle}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                if (selectedPaperSize.isThermalRoll) {
+                                    "Formats receipts & KOTs for ${selectedPaperSize.widthMm}mm thermal roll (${selectedPaperSize.escPosCols} chars/line)."
+                                } else {
+                                    "Formats KOTs, Customer Bills & Reports as full ${selectedPaperSize.displayLabel} sheets (Bluetooth fallback: ${selectedPaperSize.thermalWidthMm}mm)."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (!hasBtPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Button(
@@ -163,26 +234,6 @@ fun BluetoothPrinterDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Allow Bluetooth Printer Access")
                     }
-                }
-
-                // Paper width selector
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Paper:", style = MaterialTheme.typography.labelLarge)
-                    FilterChip(
-                        selected = paperWidthMm == 58,
-                        onClick = { paperWidthMm = 58 },
-                        label = { Text("58mm (32 col)") },
-                        modifier = Modifier.testTag("bt_paper_58_chip")
-                    )
-                    FilterChip(
-                        selected = paperWidthMm == 80,
-                        onClick = { paperWidthMm = 80 },
-                        label = { Text("80mm (48 col)") },
-                        modifier = Modifier.testTag("bt_paper_80_chip")
-                    )
                 }
 
                 // Auto-print KOT toggle
@@ -210,16 +261,16 @@ fun BluetoothPrinterDialog(
                     Text(
                         err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 if (pairedDevices.isNotEmpty()) {
-                    Text("Paired Bluetooth Devices:", style = MaterialTheme.typography.labelLarge)
+                    Text("Paired Bluetooth Thermal Printers:", style = MaterialTheme.typography.labelLarge)
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp),
+                            .heightIn(max = 150.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(pairedDevices, key = { it.address }) { dev ->
@@ -276,13 +327,13 @@ fun BluetoothPrinterDialog(
                             val candidate = SavedThermalPrinter(
                                 name = selectedName.ifBlank { "Thermal Printer" },
                                 address = selectedAddress,
-                                paperWidthMm = paperWidthMm,
+                                paperWidthMm = selectedPaperSize.thermalWidthMm,
                                 autoPrintKot = autoPrintKot
                             )
                             isTesting = true
                             scope.launch {
                                 BluetoothThermalPrinterService.printTestSlip(context, candidate)
-                                    .onSuccess { onMessage("Test slip sent to ${candidate.name}!") }
+                                    .onSuccess { onMessage("Test slip sent to ${candidate.name} (${candidate.paperWidthMm}mm)!") }
                                     .onFailure { e -> onMessage(e.message ?: "Bluetooth test print failed.") }
                                 isTesting = false
                             }
@@ -294,7 +345,7 @@ fun BluetoothPrinterDialog(
                     ) {
                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isTesting) "Printing Test Slip..." else "Print Offline Test Slip")
+                        Text(if (isTesting) "Printing Test Slip..." else "Print Offline Test Slip (${selectedPaperSize.thermalWidthMm}mm)")
                     }
                 }
             }
@@ -302,24 +353,26 @@ fun BluetoothPrinterDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    OfflinePosVault.savePrinterPaperSize(context, selectedPaperSize)
                     if (selectedAddress.isNotBlank()) {
                         val saved = SavedThermalPrinter(
                             name = selectedName.ifBlank { "Bluetooth Thermal Printer" },
                             address = selectedAddress,
-                            paperWidthMm = paperWidthMm,
+                            paperWidthMm = selectedPaperSize.thermalWidthMm,
                             autoPrintKot = autoPrintKot
                         )
                         onSavePrinter(saved)
-                        onMessage("Saved Bluetooth printer: ${saved.name} (${saved.paperWidthMm}mm)")
+                        onMessage("Saved ${selectedPaperSize.displayLabel} & printer: ${saved.name}")
                     } else {
                         onSavePrinter(null)
+                        onMessage("Saved printer paper size: ${selectedPaperSize.displayLabel}")
                     }
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier = Modifier.testTag("bt_printer_save_btn")
             ) {
-                Text("Save Printer")
+                Text("Save Settings")
             }
         },
         dismissButton = {
@@ -328,10 +381,10 @@ fun BluetoothPrinterDialog(
                     TextButton(
                         onClick = {
                             onSavePrinter(null)
-                            onMessage("Cleared saved Bluetooth printer.")
+                            onMessage("Cleared saved Bluetooth printer (kept ${selectedPaperSize.displayLabel} size).")
                             onDismiss()
                         }
-                    ) { Text("Clear") }
+                    ) { Text("Clear BT") }
                 }
                 TextButton(onClick = onDismiss) { Text("Close") }
             }

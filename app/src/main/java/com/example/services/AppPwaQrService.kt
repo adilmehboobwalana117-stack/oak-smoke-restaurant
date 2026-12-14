@@ -52,9 +52,9 @@ enum class AppDownloadTarget(val label: String, val url: String, val description
         description = "1-click iPhone & iPad install link (uses custom App Store URL if set by Owner, otherwise instant iOS Web App install)."
     ),
     WEB_PWA(
-        label = "PC & Web",
+        label = "Laptop / PC",
         url = AppPwaQrService.PWA_DIRECT_APP_URL,
-        description = "Open on Windows, Mac, or Chromebook & click 'Install App' to run Oak & Smoke as a standalone offline PC & Web App."
+        description = "Use Oak & Smoke as full offline & online Restaurant Menu, Counter POS, Kitchen KOT & Billing software on your Windows, Mac, or Chromebook laptop."
     ),
     STAFF_PORTAL(
         label = "Staff App",
@@ -93,10 +93,80 @@ object AppPwaQrService {
     private const val KEY_PWA_ACTION_TAKEN = "pwa_action_taken"
     private const val KEY_CUSTOM_PUBLIC_DOWNLOAD_URL = "custom_public_download_url"
     private const val KEY_CUSTOM_IOS_DOWNLOAD_URL = "custom_ios_download_url"
+    private const val KEY_LATEST_QR_VERSION_CODE = "latest_qr_version_code"
+    private const val KEY_LATEST_QR_VERSION_NAME = "latest_qr_version_name"
 
     fun isValidHttpsUrl(url: String): Boolean {
         val trimmed = url.trim()
         return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length in 12..300 && !trimmed.contains(" ")
+    }
+
+    fun cacheLatestAppVersion(context: Context, versionCode: Int, versionName: String) {
+        val effectiveCode = maxOf(BuildConfig.VERSION_CODE, versionCode.coerceAtLeast(1))
+        val effectiveName = if (versionCode > BuildConfig.VERSION_CODE && versionName.isNotBlank()) {
+            versionName.trim().take(32)
+        } else {
+            BuildConfig.VERSION_NAME
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LATEST_QR_VERSION_CODE, effectiveCode)
+            .putString(KEY_LATEST_QR_VERSION_NAME, effectiveName)
+            .apply()
+    }
+
+    fun getEffectiveVersionCode(context: Context, remoteVersionCode: Int = 0): Int {
+        val cached = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LATEST_QR_VERSION_CODE, BuildConfig.VERSION_CODE)
+        return maxOf(BuildConfig.VERSION_CODE, cached, remoteVersionCode)
+    }
+
+    fun getEffectiveVersionName(
+        context: Context,
+        remoteVersionCode: Int = 0,
+        remoteVersionName: String = ""
+    ): String {
+        val effectiveCode = getEffectiveVersionCode(context, remoteVersionCode)
+        if (remoteVersionCode >= effectiveCode && remoteVersionName.isNotBlank()) {
+            return remoteVersionName.trim()
+        }
+        val cachedCode = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LATEST_QR_VERSION_CODE, BuildConfig.VERSION_CODE)
+        val cachedName = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LATEST_QR_VERSION_NAME, BuildConfig.VERSION_NAME)
+            .orEmpty()
+            .trim()
+        return if (cachedCode >= effectiveCode && cachedName.isNotBlank()) {
+            cachedName
+        } else {
+            BuildConfig.VERSION_NAME
+        }
+    }
+
+    /**
+     * Stamps the latest app version code (`v=<code`) onto web/universal download links so the
+     * scannable QR code automatically updates and cache-busts after every app update.
+     */
+    fun appendVersionTag(url: String, versionCode: Int): String {
+        val trimmed = url.trim()
+        if (trimmed.isBlank() || versionCode <= 0) return trimmed
+        if (trimmed.contains("play.google.com", ignoreCase = true)) return trimmed
+        val hashIndex = trimmed.indexOf('#')
+        val withoutFragment = if (hashIndex >= 0) trimmed.substring(0, hashIndex) else trimmed
+        val fragment = if (hashIndex >= 0) trimmed.substring(hashIndex) else ""
+        val cleaned = withoutFragment
+            .replace(Regex("([?&])v=\\d+(&?)")) { match ->
+                val prefix = match.groupValues[1]
+                val suffix = match.groupValues[2]
+                when {
+                    prefix == "?" && suffix == "&" -> "?"
+                    prefix == "&" && suffix == "&" -> "&"
+                    else -> ""
+                }
+            }
+            .trimEnd('?', '&')
+        val sep = if (cleaned.contains("?")) "&" else "?"
+        return "${cleaned}${sep}v=$versionCode$fragment"
     }
 
     fun cachePublicDownloadUrl(context: Context, url: String) {
@@ -134,12 +204,14 @@ object AppPwaQrService {
     fun resolveTargetUrl(
         context: Context,
         target: AppDownloadTarget,
-        configPublicUrl: String = ""
+        configPublicUrl: String = "",
+        latestVersionCode: Int = 0
     ): String {
         val liveConfigUrl = configPublicUrl.trim()
         val cachedPublic = getCachedPublicDownloadUrl(context)
         val cachedIos = getCachedIosDownloadUrl(context)
-        return when (target) {
+        val effectiveCode = getEffectiveVersionCode(context, latestVersionCode)
+        val rawUrl = when (target) {
             AppDownloadTarget.PUBLIC_DOWNLOAD -> {
                 val overrideUrl = when {
                     isValidHttpsUrl(liveConfigUrl) -> liveConfigUrl
@@ -167,6 +239,7 @@ object AppPwaQrService {
                 else STAFF_PORTAL_URL
             }
         }
+        return appendVersionTag(rawUrl, effectiveCode)
     }
 
     /**
@@ -335,6 +408,7 @@ object AppPwaQrService {
     ): Result<Unit> {
         return try {
             val isStaffLink = url.contains("portal=staff", ignoreCase = true)
+            val isLaptopLink = url.contains("/app.html", ignoreCase = true) && !isStaffLink
             val shareText = buildString {
                 if (isStaffLink) {
                     appendLine("Oak & Smoke Restaurant Hasilpur — Staff & Rider App Access")
@@ -343,6 +417,13 @@ object AppPwaQrService {
                     appendLine(url)
                     appendLine()
                     appendLine("Sign in with Google and enter your Staff ID & Passcode assigned by the Owner.")
+                } else if (isLaptopLink) {
+                    appendLine("Oak & Smoke Restaurant Hasilpur — Laptop / PC Restaurant Software")
+                    appendLine()
+                    appendLine("Open in Chrome or Edge on your laptop & click 'Install on Laptop / PC':")
+                    appendLine(url)
+                    appendLine()
+                    appendLine("Includes Counter POS, Digital Menu, Kitchen KOT, 58mm/76mm/80mm/A5/A4 Printing & End-of-Day WhatsApp Closing (works online & offline).")
                 } else {
                     appendLine("Order fresh Karahi, Smoked BBQ & Platters from Oak & Smoke Restaurant Hasilpur!")
                     appendLine()
@@ -357,10 +438,10 @@ object AppPwaQrService {
                     }
                 }
             }.trim()
-            val subject = if (isStaffLink) {
-                "Oak & Smoke Staff & Rider App Link"
-            } else {
-                "Download Oak & Smoke App (Android & iOS)"
+            val subject = when {
+                isStaffLink -> "Oak & Smoke Staff & Rider App Link"
+                isLaptopLink -> "Oak & Smoke Laptop / PC Restaurant Software"
+                else -> "Download Oak & Smoke App (Android & iOS)"
             }
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -400,9 +481,10 @@ object AppPwaQrService {
                 ?: return Result.failure(IllegalStateException("Print service unavailable on this device."))
             val qrBitmap = generateQrBitmap(url, pixelSize = 600)
                 ?: return Result.failure(IllegalStateException("Unable to generate QR code."))
+            val versionLabel = getEffectiveVersionName(context)
             printManager.print(
                 "OakSmoke_QR_Poster",
-                TableQrPosterPrintAdapter(qrBitmap, url, targetLabel),
+                TableQrPosterPrintAdapter(qrBitmap, url, targetLabel, versionLabel),
                 PrintAttributes.Builder()
                     .setMediaSize(PrintAttributes.MediaSize.ISO_A5)
                     .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
@@ -417,7 +499,8 @@ object AppPwaQrService {
     private class TableQrPosterPrintAdapter(
         private val qrBitmap: Bitmap,
         private val url: String,
-        private val targetLabel: String
+        private val targetLabel: String,
+        private val versionLabel: String
     ) : PrintDocumentAdapter() {
 
         override fun onLayout(
@@ -489,7 +572,7 @@ object AppPwaQrService {
                 val cx = pageWidth / 2f
                 canvas.drawText("OAK & SMOKE", cx, 68f, titlePaint)
                 canvas.drawText("RESTAURANT HASILPUR · KARAHI & SMOKED BBQ", cx, 90f, subtitlePaint)
-                canvas.drawText("SCAN FOR 1-CLICK APP DOWNLOAD ($targetLabel)", cx, 116f, bodyPaint)
+                canvas.drawText("SCAN FOR 1-CLICK APP DOWNLOAD ($targetLabel · v$versionLabel)", cx, 116f, bodyPaint)
 
                 val qrSize = 260
                 val left = (pageWidth - qrSize) / 2

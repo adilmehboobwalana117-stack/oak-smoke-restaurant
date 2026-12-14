@@ -1016,6 +1016,7 @@ fun StaffTakeOrderTab(viewModel: RestaurantViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SimpleOrderTopBar(
     orderType: OrderType,
@@ -1160,23 +1161,22 @@ private fun SimpleOrderTopBar(
             )
         }
 
-        // Row 3: Single-line Horizontal Category Strip
-        androidx.compose.foundation.lazy.LazyRow(
+        // Row 3: All Menu Categories visible at once (no horizontal sliding)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            item {
-                FilterChip(
-                    selected = selectedCategoryCode == null,
-                    onClick = { onCategoryChange(null) },
-                    label = { Text("All") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SmokedAmber,
-                        selectedLabelColor = CharcoalDeep
-                    )
+            FilterChip(
+                selected = selectedCategoryCode == null,
+                onClick = { onCategoryChange(null) },
+                label = { Text("All") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SmokedAmber,
+                    selectedLabelColor = CharcoalDeep
                 )
-            }
-            items(categories, key = { it.id }) { cat ->
+            )
+            categories.forEach { cat ->
                 FilterChip(
                     selected = selectedCategoryCode.equals(cat.code, ignoreCase = true),
                     onClick = { onCategoryChange(cat.code) },
@@ -1188,9 +1188,7 @@ private fun SimpleOrderTopBar(
                 )
             }
             if (pendingSyncCount > 0) {
-                item {
-                    StatusPill(label = "$pendingSyncCount offline", color = TandoorCopper)
-                }
+                StatusPill(label = "$pendingSyncCount offline", color = TandoorCopper)
             }
         }
     }

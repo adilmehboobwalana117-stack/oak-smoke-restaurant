@@ -72,9 +72,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.PlayArrow
 import com.example.R
 import com.example.services.AppDownloadTarget
 import com.example.services.AppPwaQrService
+import com.example.services.LaptopSoftwareService
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
 import com.example.ui.theme.EmberBorder
@@ -134,7 +138,7 @@ fun ScannableQrCodeBox(
 }
 
 /**
- * Compact TopAppBar QR & PWA trigger button (48dp touch target) always reachable at the top of the app.
+ * Compact TopAppBar QR share button (48dp touch target) always available to share the app with others.
  */
 @Composable
 fun TopBarQrPwaActionButton(
@@ -145,14 +149,22 @@ fun TopBarQrPwaActionButton(
         onClick = onClick,
         modifier = modifier
             .size(48.dp)
-            .pulsingButtonGlow(enabled = true)
             .testTag("topbar_qr_pwa_btn")
     ) {
-        Icon(
-            imageVector = Icons.Filled.QrCode2,
-            contentDescription = "Open App QR Code and Download Link",
-            tint = SmokedAmber
-        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = SmokedAmber.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, SmokedAmber.copy(alpha = 0.5f))
+        ) {
+            Icon(
+                imageVector = Icons.Filled.QrCode2,
+                contentDescription = "Share App QR Code",
+                tint = SmokedAmber,
+                modifier = Modifier
+                    .padding(6.dp)
+                    .size(20.dp)
+            )
+        }
     }
 }
 
@@ -180,7 +192,7 @@ fun TopInstalledPwaQrStrip(
     }
 
     AnimatedVisibility(
-        visible = visible && isInstalled,
+        visible = visible && !isInstalled,
         enter = fadeIn() + expandVertically(),
         exit = fadeOut() + shrinkVertically(),
         modifier = modifier
@@ -316,7 +328,9 @@ fun PwaDownloadAndQrModal(
     configPublicDownloadUrl: String = "",
     canEditDownloadUrl: Boolean = false,
     onSaveCustomDownloadUrl: ((String) -> Unit)? = null,
-    initialTarget: AppDownloadTarget = AppDownloadTarget.PUBLIC_DOWNLOAD
+    initialTarget: AppDownloadTarget = AppDownloadTarget.PUBLIC_DOWNLOAD,
+    latestVersionCode: Int = 0,
+    latestVersionName: String = ""
 ) {
     val context = LocalContext.current
     var selectedTarget by remember(initialTarget) { mutableStateOf(initialTarget) }
@@ -332,14 +346,63 @@ fun PwaDownloadAndQrModal(
         mutableStateOf(AppPwaQrService.getCachedIosDownloadUrl(context))
     }
 
-    val activeUrl = remember(selectedTarget, configPublicDownloadUrl, urlVersionTick) {
-        AppPwaQrService.resolveTargetUrl(context, selectedTarget, configPublicDownloadUrl)
+    val effectiveVersionCode = remember(latestVersionCode, urlVersionTick) {
+        AppPwaQrService.getEffectiveVersionCode(context, latestVersionCode)
     }
-    val androidDirectUrl = remember(configPublicDownloadUrl, urlVersionTick) {
-        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.ANDROID_PLAY, configPublicDownloadUrl)
+    val effectiveVersionName = remember(latestVersionCode, latestVersionName, urlVersionTick) {
+        AppPwaQrService.getEffectiveVersionName(context, latestVersionCode, latestVersionName)
     }
-    val iosDirectUrl = remember(configPublicDownloadUrl, urlVersionTick) {
-        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.IOS_APP, configPublicDownloadUrl)
+
+    val activeUrl = remember(selectedTarget, configPublicDownloadUrl, effectiveVersionCode, urlVersionTick) {
+        AppPwaQrService.resolveTargetUrl(context, selectedTarget, configPublicDownloadUrl, effectiveVersionCode)
+    }
+    val androidDirectUrl = remember(configPublicDownloadUrl, effectiveVersionCode, urlVersionTick) {
+        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.ANDROID_PLAY, configPublicDownloadUrl, effectiveVersionCode)
+    }
+    val iosDirectUrl = remember(configPublicDownloadUrl, effectiveVersionCode, urlVersionTick) {
+        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.IOS_APP, configPublicDownloadUrl, effectiveVersionCode)
+    }
+
+    var laptopPreviewHtml by remember { mutableStateOf<String?>(null) }
+    var pendingLaptopExportHtml by remember { mutableStateOf<String?>(null) }
+
+    val saveLaptopFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/html")
+    ) { uri ->
+        val htmlToSave = pendingLaptopExportHtml
+            ?: LaptopSoftwareService.buildPersonalizedLaptopHtml(context).getOrNull()
+        pendingLaptopExportHtml = null
+        if (uri == null || htmlToSave == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: error("Unable to open destination file.")
+            LaptopSoftwareService.writeToOutputStream(htmlToSave, out).getOrThrow()
+        }.onSuccess {
+            pwaActivated = true
+            onFeedback("Saved ${LaptopSoftwareService.EXPORT_FILE_NAME}! Send or copy it to your laptop and double-click to open.")
+        }.onFailure {
+            onFeedback("Unable to save Laptop Software file: ${it.localizedMessage ?: "error"}")
+        }
+    }
+
+    laptopPreviewHtml?.let { previewHtml ->
+        LaptopSoftwarePreviewDialog(
+            htmlContent = previewHtml,
+            onDownloadFile = {
+                pendingLaptopExportHtml = previewHtml
+                saveLaptopFileLauncher.launch(LaptopSoftwareService.EXPORT_FILE_NAME)
+            },
+            onShareFileToLaptop = {
+                LaptopSoftwareService.shareLaptopSoftwareFile(context, previewHtml)
+                    .onSuccess {
+                        onFeedback("Send ${LaptopSoftwareService.EXPORT_FILE_NAME} via WhatsApp, Email or Quick Share to your laptop.")
+                    }
+                    .onFailure {
+                        onFeedback("Unable to share Laptop Software file: ${it.localizedMessage ?: "error"}")
+                    }
+            },
+            onDismiss = { laptopPreviewHtml = null }
+        )
     }
 
     ModalBottomSheet(
@@ -366,13 +429,13 @@ fun PwaDownloadAndQrModal(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Oak & Smoke · Android & iPhone (iOS)",
+                        text = "Oak & Smoke · v$effectiveVersionName (Build $effectiveVersionCode)",
                         style = MaterialTheme.typography.bodySmall,
                         color = SmokedAmber
                     )
                 }
                 StatusPill(
-                    label = if (pwaActivated) "1-CLICK READY" else "ANDROID & iOS",
+                    label = "v$effectiveVersionName LIVE",
                     color = CorianderGreen
                 )
             }
@@ -420,11 +483,17 @@ fun PwaDownloadAndQrModal(
                         modifier = Modifier.testTag("modal_large_qr_code")
                     )
                     Text(
+                        text = "Auto-Updated QR · v$effectiveVersionName (Build $effectiveVersionCode)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CorianderGreen,
+                        modifier = Modifier.testTag("modal_qr_version_badge")
+                    )
+                    Text(
                         text = when (selectedTarget) {
                             AppDownloadTarget.PUBLIC_DOWNLOAD -> "Scan with Android or iPhone camera for 1-click download"
                             AppDownloadTarget.ANDROID_PLAY -> "Scan with Android camera for 1-click Google Play download"
                             AppDownloadTarget.IOS_APP -> "Scan with iPhone / iPad camera for 1-click iOS install"
-                            AppDownloadTarget.WEB_PWA -> "Scan or open on PC / Mac for instant Web App install"
+                            AppDownloadTarget.WEB_PWA -> "Download or Send OakAndSmoke_Laptop_POS.html to your laptop and double-click to open — works 100% offline & online"
                             AppDownloadTarget.STAFF_PORTAL -> "Staff & Riders: Scan to open Staff App directly on Android, iOS or PC"
                         },
                         style = MaterialTheme.typography.titleSmall,
@@ -459,14 +528,25 @@ fun PwaDownloadAndQrModal(
             // Primary 1-Click Open / Download Button with animated spring & gentle glow
             AnimatedPrimaryButton(
                 onClick = {
-                    AppPwaQrService.openPwaDownload(context, activeUrl)
-                        .onSuccess {
-                            pwaActivated = true
-                            onFeedback("Opening 1-click ${selectedTarget.label} link.")
-                        }
-                        .onFailure {
-                            onFeedback("Unable to open browser for ${selectedTarget.label}.")
-                        }
+                    if (selectedTarget == AppDownloadTarget.WEB_PWA) {
+                        LaptopSoftwareService.buildPersonalizedLaptopHtml(context)
+                            .onSuccess { html ->
+                                pendingLaptopExportHtml = html
+                                saveLaptopFileLauncher.launch(LaptopSoftwareService.EXPORT_FILE_NAME)
+                            }
+                            .onFailure {
+                                onFeedback("Could not prepare Laptop Software file: ${it.localizedMessage ?: "error"}")
+                            }
+                    } else {
+                        AppPwaQrService.openPwaDownload(context, activeUrl)
+                            .onSuccess {
+                                pwaActivated = true
+                                onFeedback("Opening 1-click ${selectedTarget.label} link.")
+                            }
+                            .onFailure {
+                                onFeedback("Unable to open browser for ${selectedTarget.label}.")
+                            }
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SmokedAmber,
@@ -494,6 +574,85 @@ fun PwaDownloadAndQrModal(
                     },
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            if (selectedTarget == AppDownloadTarget.WEB_PWA) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            LaptopSoftwareService.buildPersonalizedLaptopHtml(context)
+                                .onSuccess { html ->
+                                    laptopPreviewHtml = html
+                                }
+                                .onFailure {
+                                    onFeedback("Unable to open Laptop Software preview.")
+                                }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CorianderGreen,
+                            contentColor = CharcoalDeep
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("modal_open_laptop_preview_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Open Laptop Software Here",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Open Here",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            LaptopSoftwareService.buildPersonalizedLaptopHtml(context)
+                                .onSuccess { html ->
+                                    LaptopSoftwareService.shareLaptopSoftwareFile(context, html)
+                                        .onSuccess {
+                                            onFeedback("Send ${LaptopSoftwareService.EXPORT_FILE_NAME} to your laptop (WhatsApp / Email / Quick Share) and double-click to open.")
+                                        }
+                                        .onFailure {
+                                            onFeedback("Unable to share Laptop Software file.")
+                                        }
+                                }
+                                .onFailure {
+                                    onFeedback("Unable to prepare Laptop Software file.")
+                                }
+                        },
+                        border = BorderStroke(1.2.dp, SmokedAmber),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("modal_send_laptop_file_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Send Laptop File",
+                            tint = SmokedAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Send File",
+                            color = SmokedAmber,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Direct 1-Click Platform Shortcuts: Android & iOS side-by-side

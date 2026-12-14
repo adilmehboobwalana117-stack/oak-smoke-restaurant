@@ -51,11 +51,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Surface
@@ -63,15 +67,25 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
 import com.example.BuildConfig
 import com.example.data.OrderType
+import com.example.data.PrinterPaperSize
 import com.example.data.RestaurantConfig
 import com.example.data.UserRoleTier
 import com.example.data.computeOrderBilling
 import com.example.data.formatMinutesTo12Hour
 import com.example.data.formatPkr
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
+import com.example.services.AppDownloadTarget
 import com.example.services.AppLinkDomainState
 import com.example.services.AppLinksHelper
+import com.example.services.AppPwaQrService
+import com.example.services.LaptopSoftwareService
 import com.example.ui.components.AnimatedPrimaryButton
 import com.example.ui.components.BluetoothPrinterDialog
+import com.example.ui.components.LaptopSoftwarePreviewDialog
+import com.example.ui.components.PwaDownloadAndQrModal
 import com.example.ui.components.TimeOfDayPickerDialog
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
@@ -90,6 +104,10 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
     val config by viewModel.config.collectAsStateWithLifecycle()
     val effectiveRole by viewModel.effectiveRole.collectAsStateWithLifecycle()
     val savedPrinter by viewModel.savedThermalPrinter.collectAsStateWithLifecycle()
+    val printerPaperSize by viewModel.printerPaperSize.collectAsStateWithLifecycle()
+    val menuItems by viewModel.menuItems.collectAsStateWithLifecycle()
+    val menuCategories by viewModel.menuCategories.collectAsStateWithLifecycle()
+    val diningTables by viewModel.diningTables.collectAsStateWithLifecycle()
     val queuedOrders by viewModel.queuedOfflineOrders.collectAsStateWithLifecycle()
     val queuedExpenses by viewModel.queuedOfflineExpenses.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -122,6 +140,12 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
     var alarmSecondsInput by remember { mutableStateOf(cfg.incomingOrderAlarmSeconds.toString()) }
     var autoPrintDaily by remember { mutableStateOf(cfg.autoPrintDailyReport) }
     var publicUrlInput by remember { mutableStateOf(cfg.publicDownloadUrl) }
+    var restaurantPhoneInput by remember {
+        mutableStateOf(cfg.restaurantPhoneNumber.ifBlank { RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER })
+    }
+    var ownerWhatsAppInput by remember {
+        mutableStateOf(cfg.ownerWhatsAppNumber.ifBlank { RestaurantConfig.DEFAULT_OWNER_WHATSAPP_NUMBER })
+    }
     var latestVersionCodeInput by remember { mutableStateOf(cfg.latestAppVersionCode.toString()) }
     var minSupportedVersionCodeInput by remember { mutableStateOf(cfg.minSupportedVersionCode.toString()) }
     var latestVersionNameInput by remember { mutableStateOf(cfg.latestAppVersionName) }
@@ -137,6 +161,39 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
     var staffRequireOwnerTimePermission by remember { mutableStateOf(cfg.staffRequireOwnerTimePermission) }
     var activeTimePickerField by remember { mutableStateOf<String?>(null) }
     var showPrinterDialog by remember { mutableStateOf(false) }
+    var showLaptopQrModal by remember { mutableStateOf(false) }
+    var laptopPreviewHtml by remember { mutableStateOf<String?>(null) }
+    var pendingLaptopExportHtml by remember { mutableStateOf<String?>(null) }
+
+    fun buildLatestLaptopHtml(): String? {
+        return LaptopSoftwareService.buildPersonalizedLaptopHtml(
+            context = context,
+            menuItems = menuItems,
+            categories = menuCategories,
+            tables = diningTables,
+            config = cfg,
+            paperSize = printerPaperSize
+        ).onFailure {
+            viewModel.showMessage("Could not prepare Laptop Software file: ${it.localizedMessage ?: "error"}")
+        }.getOrNull()
+    }
+
+    val saveLaptopFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/html")
+    ) { uri ->
+        val htmlToSave = pendingLaptopExportHtml ?: buildLatestLaptopHtml()
+        pendingLaptopExportHtml = null
+        if (uri == null || htmlToSave == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: error("Unable to open destination file.")
+            LaptopSoftwareService.writeToOutputStream(htmlToSave, out).getOrThrow()
+        }.onSuccess {
+            viewModel.showMessage("Saved ${LaptopSoftwareService.EXPORT_FILE_NAME}! Copy or send it to your laptop and double-click to open.")
+        }.onFailure {
+            viewModel.showMessage("Could not save Laptop Software file: ${it.localizedMessage ?: "error"}")
+        }
+    }
 
     LaunchedEffect(config) {
         val latest = config ?: return@LaunchedEffect
@@ -163,6 +220,8 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
         alarmSecondsInput = latest.incomingOrderAlarmSeconds.toString()
         autoPrintDaily = latest.autoPrintDailyReport
         publicUrlInput = latest.publicDownloadUrl
+        restaurantPhoneInput = latest.restaurantPhoneNumber.ifBlank { RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER }
+        ownerWhatsAppInput = latest.ownerWhatsAppNumber.ifBlank { RestaurantConfig.DEFAULT_OWNER_WHATSAPP_NUMBER }
         latestVersionCodeInput = latest.latestAppVersionCode.toString()
         minSupportedVersionCodeInput = latest.minSupportedVersionCode.toString()
         latestVersionNameInput = latest.latestAppVersionName
@@ -199,6 +258,38 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
             onSavePrinter = { viewModel.updateThermalPrinter(it) },
             onMessage = { viewModel.showMessage(it) },
             onDismiss = { showPrinterDialog = false }
+        )
+    }
+
+    if (showLaptopQrModal) {
+        PwaDownloadAndQrModal(
+            onDismiss = { showLaptopQrModal = false },
+            onFeedback = { viewModel.showMessage(it) },
+            configPublicDownloadUrl = cfg.publicDownloadUrl,
+            canEditDownloadUrl = false,
+            initialTarget = AppDownloadTarget.WEB_PWA,
+            latestVersionCode = cfg.latestAppVersionCode.toInt(),
+            latestVersionName = cfg.latestAppVersionName
+        )
+    }
+
+    laptopPreviewHtml?.let { previewHtml ->
+        LaptopSoftwarePreviewDialog(
+            htmlContent = previewHtml,
+            onDownloadFile = {
+                pendingLaptopExportHtml = previewHtml
+                saveLaptopFileLauncher.launch(LaptopSoftwareService.EXPORT_FILE_NAME)
+            },
+            onShareFileToLaptop = {
+                LaptopSoftwareService.shareLaptopSoftwareFile(context, previewHtml)
+                    .onSuccess {
+                        viewModel.showMessage("Choose WhatsApp, Email, Quick Share or Bluetooth to send the file to your laptop.")
+                    }
+                    .onFailure {
+                        viewModel.showMessage("Unable to share Laptop Software file: ${it.localizedMessage ?: "error"}")
+                    }
+            },
+            onDismiss = { laptopPreviewHtml = null }
         )
     }
 
@@ -247,6 +338,108 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Laptop / PC Restaurant Software Quick Launcher Card (100% self-contained, zero server dependency)
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, CorianderGreen.copy(alpha = 0.55f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Laptop, contentDescription = null, tint = CorianderGreen)
+                        Text(
+                            text = "Use on Laptop / PC (Restaurant Software)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CorianderGreen
+                        )
+                    }
+                    Text(
+                        text = "Download or Send OakAndSmoke_Laptop_POS.html to your laptop (WhatsApp, Email, Quick Share or USB) and double-click it in Chrome or Edge. Runs full Counter POS, Digital Menu, Kitchen KOT, ${printerPaperSize.displayLabel} Printing & End-of-Day WhatsApp Closing — 100% offline & online with your live menu and numbers!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, EmberBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Ready Package: ${LaptopSoftwareService.EXPORT_FILE_NAME} · ${menuItems.size} live dishes · ${diningTables.size} tables · ${printerPaperSize.displayLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SmokedAmber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val html = buildLatestLaptopHtml() ?: return@Button
+                            pendingLaptopExportHtml = html
+                            saveLaptopFileLauncher.launch(LaptopSoftwareService.EXPORT_FILE_NAME)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CorianderGreen,
+                            contentColor = CharcoalDeep
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ctrl_download_laptop_file_btn")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download Laptop Software (.html)", fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val html = buildLatestLaptopHtml() ?: return@OutlinedButton
+                                LaptopSoftwareService.shareLaptopSoftwareFile(context, html)
+                                    .onSuccess {
+                                        viewModel.showMessage("Send OakAndSmoke_Laptop_POS.html via WhatsApp, Email or Quick Share and double-click on your laptop!")
+                                    }
+                                    .onFailure {
+                                        viewModel.showMessage("Unable to share Laptop Software file: ${it.localizedMessage ?: "error"}")
+                                    }
+                            },
+                            border = BorderStroke(1.dp, SmokedAmber),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("ctrl_share_laptop_file_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Send to Laptop", color = SmokedAmber, fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                val html = buildLatestLaptopHtml() ?: return@Button
+                                laptopPreviewHtml = html
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SmokedAmber,
+                                contentColor = CharcoalDeep
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("ctrl_open_laptop_preview_btn")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Here", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -822,6 +1015,80 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                         onCheckedChange = { autoPrintDaily = it },
                         testTag = "ctrl_autoprint_switch"
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Phone, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Restaurant & Owner Mobile Numbers (Owner Only)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SmokedAmber
+                        )
+                    }
+                    Text(
+                        text = if (isOwnerRole) {
+                            "Update either number anytime. Customers ONLY see the Restaurant mobile number; Owner's private WhatsApp is strictly hidden from customers and used only for End Day reports."
+                        } else {
+                            "Owner-locked: Only the Owner can view/change Restaurant or Owner mobile numbers."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = restaurantPhoneInput,
+                        onValueChange = { restaurantPhoneInput = it.take(24) },
+                        enabled = isOwnerRole,
+                        label = { Text("Restaurant Mobile Number (Shown to Customers)") },
+                        placeholder = { Text(RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER) },
+                        supportingText = { Text("Visible to customers for 1-tap Call & WhatsApp support.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ctrl_restaurant_phone_input")
+                    )
+                    OutlinedTextField(
+                        value = ownerWhatsAppInput,
+                        onValueChange = { ownerWhatsAppInput = it.take(24) },
+                        enabled = isOwnerRole,
+                        label = { Text("Owner Private WhatsApp (End Day Report Only)") },
+                        placeholder = { Text(RestaurantConfig.DEFAULT_OWNER_WHATSAPP_NUMBER) },
+                        supportingText = { Text("Hidden from customers — used exclusively to send End-of-Day closing reports.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ctrl_owner_whatsapp_input")
+                    )
+                    if (isOwnerRole) {
+                        Button(
+                            onClick = {
+                                viewModel.updateContactPhoneNumbers(
+                                    restaurantPhoneNumber = restaurantPhoneInput,
+                                    ownerWhatsAppNumber = ownerWhatsAppInput
+                                )
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CorianderGreen,
+                                contentColor = CharcoalDeep
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("ctrl_save_mobile_numbers_btn")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Save Mobile Numbers Anytime", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     OutlinedTextField(
                         value = publicUrlInput,
                         onValueChange = { publicUrlInput = it.take(300) },
@@ -912,22 +1179,76 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
             }
         }
 
-        // Section 4: Offline Thermal Printer & Offline Sync Vault
+        // Section 4: Printer Paper Size, Offline Thermal Printer & Offline Sync Vault
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Offline Thermal Printer & Local Sync Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Printer Size, Thermal Printer & Sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SmokedAmber.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = printerPaperSize.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SmokedAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
+
+                    Text(
+                        "Paper Size: ${printerPaperSize.displayLabel} (${printerPaperSize.subtitle}). Used for KOTs, Customer Bills, Daily Reports & Thermal Printers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PrinterPaperSize.entries.forEach { size ->
+                            val isSelected = printerPaperSize == size
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.updatePrinterPaperSize(size) },
+                                label = {
+                                    Text(
+                                        size.shortLabel,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SmokedAmber,
+                                    selectedLabelColor = CharcoalDeep
+                                ),
+                                modifier = Modifier.testTag("ctrl_printer_size_${size.shortLabel.lowercase()}_chip")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                     Text(
                         if (savedPrinter != null) {
-                            "Paired Printer: ${savedPrinter!!.name} (${savedPrinter!!.paperWidthMm}mm${if (savedPrinter!!.autoPrintKot) " · Auto-KOT ON" else ""})"
+                            "Paired Bluetooth Printer: ${savedPrinter!!.name} (${savedPrinter!!.paperWidthMm}mm${if (savedPrinter!!.autoPrintKot) " · Auto-KOT ON" else ""})"
                         } else {
-                            "No Bluetooth thermal printer selected yet. Wi-Fi/USB System Print & PDF still work 100% offline."
+                            "No Bluetooth thermal printer selected yet. Wi-Fi/USB System Print & PDF use ${printerPaperSize.displayLabel} 100% offline."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -941,7 +1262,7 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                         ) {
                             Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Setup Printer")
+                            Text("Printer Setup")
                         }
                         OutlinedButton(
                             onClick = { viewModel.syncQueuedOfflineDataNow(silent = false) },
@@ -1065,7 +1386,9 @@ fun OwnerAppControlTab(viewModel: RestaurantViewModel) {
                         minSupportedVersionCode = minSupportedVersionCodeInput.toLongOrNull() ?: 1L,
                         latestAppVersionName = latestVersionNameInput.ifBlank { BuildConfig.VERSION_NAME },
                         updateReleaseNotes = updateReleaseNotesInput,
-                        forceUpdateRequired = forceUpdateRequired
+                        forceUpdateRequired = forceUpdateRequired,
+                        restaurantPhoneNumber = restaurantPhoneInput,
+                        ownerWhatsAppNumber = ownerWhatsAppInput
                     )
                 },
                 enabled = !isBusy,

@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +138,125 @@ fun CategoryPhotoThumb(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        }
+    }
+}
+
+data class FrontPageCategoryTile(
+    val key: String,
+    val label: String,
+    val dishCount: Int,
+    val photoBase64: String = "",
+    val fallbackImageKey: String = "karahi"
+)
+
+fun resolveCategoryFallbackImageKey(categoryCode: String): String = when (categoryCode.uppercase()) {
+    "KARAHI", "HANDI" -> "karahi"
+    "PLATTERS", "RICE", "BIRYANI" -> "platter"
+    "BBQ", "KEBAB", "TIKKA", "FAST_FOOD" -> "kebabs"
+    else -> "hero"
+}
+
+/**
+ * Displays ALL menu categories together in a responsive multi-column front-page grid
+ * (2 columns on phones, 3 on medium screens, 4 on tablets) with zero horizontal sliding.
+ */
+@Composable
+fun AllCategoriesFrontPageGrid(
+    tiles: List<FrontPageCategoryTile>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val columns = when {
+            maxWidth >= 720.dp -> 4
+            maxWidth >= 480.dp -> 3
+            else -> 2
+        }
+        val rows = remember(tiles, columns) { tiles.chunked(columns) }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            rows.forEach { rowTiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowTiles.forEach { tile ->
+                        val isSelected = selectedKey.equals(tile.key, ignoreCase = true)
+                        Surface(
+                            onClick = { onSelect(tile.key) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) {
+                                SmokedAmber.copy(alpha = 0.20f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.75.dp else 1.dp,
+                                color = if (isSelected) SmokedAmber else EmberBorder
+                            ),
+                            shadowElevation = if (isSelected) 3.dp else 1.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(68.dp)
+                                .testTag("filter_chip_${tile.key.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    DishPhotoImage(
+                                        photoBase64 = tile.photoBase64,
+                                        fallbackImageKey = tile.fallbackImageKey,
+                                        contentDescription = "${tile.label} category",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tile.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (isSelected) SmokedAmber else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (tile.dishCount == 1) "1 item" else "${tile.dishCount} items",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    repeat(columns - rowTiles.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }

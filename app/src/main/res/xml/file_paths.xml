@@ -6,4 +6,7 @@
     <cache-path
         name="camera_hd"
         path="camera_hd/" />
+    <cache-path
+        name="laptop_software"
+        path="laptop_software/" />
 </paths>

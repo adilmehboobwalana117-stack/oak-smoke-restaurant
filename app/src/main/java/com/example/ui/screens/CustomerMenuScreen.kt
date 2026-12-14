@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -29,7 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Loyalty
 import androidx.compose.material.icons.filled.MyLocation
@@ -97,15 +102,21 @@ import com.example.data.formatPkr
 import com.example.data.parsedVarieties
 import com.example.data.resolveCategoryDisplayLabel
 import com.example.services.CapturedLocation
+import com.example.services.EndDayWhatsAppService
 import com.example.services.LocationHelper
+import com.example.ui.components.AllCategoriesFrontPageGrid
 import com.example.ui.components.AnimatedPrimaryButton
+import com.example.ui.components.AutoSlidingDishReelBanner
 import com.example.ui.components.CategoryPhotoThumb
 import com.example.ui.components.DishPhotoImage
+import com.example.ui.components.DishQuickSelectSheet
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FrontPageCategoryTile
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SelectOrScanTableSheet
 import com.example.ui.components.SmokedCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.resolveCategoryFallbackImageKey
 import com.example.ui.components.resolveDishDrawable
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CorianderGreen
@@ -126,6 +137,7 @@ fun CustomerMenuScreen(
     onNavigateToOrders: () -> Unit,
     onNavigateToProfile: () -> Unit
 ) {
+    val context = LocalContext.current
     val menuState by viewModel.menuState.collectAsStateWithLifecycle()
     val menuCategories by viewModel.menuCategories.collectAsStateWithLifecycle()
     val cartLines by viewModel.cartLines.collectAsStateWithLifecycle()
@@ -140,6 +152,7 @@ fun CustomerMenuScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCheckoutSheet by remember { mutableStateOf(false) }
     var showTableSelectorSheet by remember { mutableStateOf(false) }
+    var selectedReelDish by remember { mutableStateOf<MenuItem?>(null) }
 
     val allItems = (menuState as? UiState.Success)?.data ?: emptyList()
     val specials by remember(allItems) {
@@ -297,6 +310,87 @@ fun CustomerMenuScreen(
                                 color = if (deliveryStatus.allowed) CorianderGreen else CrimsonEmber
                             )
                         }
+                        val publicRestaurantPhone = config?.restaurantPhoneNumber
+                            ?.ifBlank { RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER }
+                            ?: RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER
+                        val normalizedRestaurantWa = EndDayWhatsAppService.normalizeWhatsAppPhone(
+                            publicRestaurantPhone
+                        )
+                        if (normalizedRestaurantWa.isNotBlank()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                color = EmberBorder
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Restaurant Helpline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = publicRestaurantPhone,
+                                    style = MonoPriceStyle,
+                                    color = SmokedAmber
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val waUrl = EndDayWhatsAppService.buildWhatsAppUrl(
+                                            normalizedRestaurantWa,
+                                            "Assalam-o-Alaikum Oak & Smoke Hasilpur! I have a question about the menu/order."
+                                        )
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(waUrl))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } catch (_: Exception) {
+                                            viewModel.showMessage("WhatsApp could not be opened on this device.")
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, CorianderGreen),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("customer_whatsapp_restaurant_btn")
+                                ) {
+                                    Icon(Icons.Filled.Chat, contentDescription = null, tint = CorianderGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("WhatsApp", color = CorianderGreen, style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$normalizedRestaurantWa"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } catch (_: Exception) {
+                                            viewModel.showMessage("Phone dialer unavailable.")
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, SmokedAmber),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("customer_call_restaurant_btn")
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = null, tint = SmokedAmber, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Call Restaurant", color = SmokedAmber, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -337,6 +431,22 @@ fun CustomerMenuScreen(
                             modifier = Modifier.padding(12.dp)
                         )
                     }
+                }
+            }
+
+            // Compact Continuous Video-Like Auto-Sliding Dish Reel (ALL available dishes)
+            if (allItems.any { it.available }) {
+                item(key = "customer_auto_sliding_dish_reel") {
+                    AutoSlidingDishReelBanner(
+                        dishes = allItems,
+                        categories = menuCategories,
+                        cartQuantities = cartQuantities,
+                        onSelectDish = { dish -> selectedReelDish = dish },
+                        onQuickAddDish = { dish ->
+                            val firstVariety = dish.parsedVarieties().first()
+                            viewModel.incrementCart(cartItemKey(dish.id, firstVariety.label))
+                        }
+                    )
                 }
             }
 
@@ -491,13 +601,23 @@ fun CustomerMenuScreen(
                 }
             }
 
-            // Search & Category Filters
+            // Search Bar
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Search Mutton Karahi, Seekh Kebabs, Platters...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search menu") },
+                    trailingIcon = if (searchQuery.isNotBlank()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("clear_menu_search_btn")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -506,26 +626,89 @@ fun CustomerMenuScreen(
                 )
             }
 
+            // All Menu Categories shown together on one front page (No horizontal sliding)
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val categoryPhotoByCode = menuCategories.associate { it.code to it.photoBase64 }
-                    val chips = listOf("ALL" to "All Menu", "SPECIALS" to "Daily Specials") +
-                        menuCategories.map { it.code to it.displayLabel }
-                    items(chips) { (key, label) ->
-                        val catPhoto = categoryPhotoByCode[key].orEmpty()
-                        FilterChip(
-                            selected = selectedFilter == key,
-                            onClick = { selectedFilter = key },
-                            leadingIcon = if (catPhoto.isNotBlank()) {
-                                { CategoryPhotoThumb(catPhoto, label, size = 22.dp) }
-                            } else null,
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SmokedAmber,
-                                selectedLabelColor = CharcoalDeep
-                            ),
-                            modifier = Modifier.testTag("filter_chip_${key.lowercase()}")
+                SectionHeader(
+                    title = "All Menu Categories",
+                    subtitle = "Tap any category to view dishes — all ${menuCategories.size} categories on one page"
+                )
+            }
+
+            item {
+                val categoryTiles = remember(allItems, menuCategories, specials.size) {
+                    buildList {
+                        add(
+                            FrontPageCategoryTile(
+                                key = "ALL",
+                                label = "All Menu",
+                                dishCount = allItems.size,
+                                fallbackImageKey = "hero"
+                            )
                         )
+                        if (specials.isNotEmpty()) {
+                            add(
+                                FrontPageCategoryTile(
+                                    key = "SPECIALS",
+                                    label = "Daily Specials",
+                                    dishCount = specials.size,
+                                    photoBase64 = specials.firstOrNull { it.photoBase64.isNotBlank() }?.photoBase64.orEmpty(),
+                                    fallbackImageKey = specials.firstOrNull()?.imageKey ?: "karahi"
+                                )
+                            )
+                        }
+                        menuCategories.forEach { cat ->
+                            val catDishes = allItems.filter { it.category.equals(cat.code, ignoreCase = true) }
+                            val fallbackPhoto = cat.photoBase64.ifBlank {
+                                catDishes.firstOrNull { it.photoBase64.isNotBlank() }?.photoBase64.orEmpty()
+                            }
+                            val fallbackKey = catDishes.firstOrNull()?.imageKey
+                                ?: resolveCategoryFallbackImageKey(cat.code)
+                            add(
+                                FrontPageCategoryTile(
+                                    key = cat.code,
+                                    label = cat.displayLabel,
+                                    dishCount = catDishes.size,
+                                    photoBase64 = fallbackPhoto,
+                                    fallbackImageKey = fallbackKey
+                                )
+                            )
+                        }
+                    }
+                }
+                AllCategoriesFrontPageGrid(
+                    tiles = categoryTiles,
+                    selectedKey = selectedFilter,
+                    onSelect = { selectedFilter = it }
+                )
+            }
+
+            if (selectedFilter != "ALL" || searchQuery.isNotBlank()) {
+                item {
+                    val activeHeading = when (selectedFilter) {
+                        "ALL" -> "Search Results"
+                        "SPECIALS" -> "Daily Specials"
+                        else -> resolveCategoryDisplayLabel(selectedFilter, menuCategories)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$activeHeading (${filteredItems.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SmokedAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = {
+                                selectedFilter = "ALL"
+                                searchQuery = ""
+                            },
+                            modifier = Modifier.testTag("reset_menu_filter_btn")
+                        ) {
+                            Text("Show All", color = SmokedAmber)
+                        }
                     }
                 }
             }
@@ -650,6 +833,17 @@ fun CustomerMenuScreen(
         }
     }
 
+    selectedReelDish?.let { dish ->
+        DishQuickSelectSheet(
+            dish = dish,
+            categoryLabel = resolveCategoryDisplayLabel(dish.category, menuCategories),
+            cartQuantities = cartQuantities,
+            onIncrementKey = { key -> viewModel.incrementCart(key) },
+            onDecrementKey = { key -> viewModel.decrementCart(key) },
+            onDismiss = { selectedReelDish = null }
+        )
+    }
+
     if (showCheckoutSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCheckoutSheet = false },
@@ -664,6 +858,10 @@ fun CustomerMenuScreen(
                 availablePoints = profile?.loyaltyPoints ?: 0L,
                 config = config,
                 isBusy = isBusy,
+                onClearCart = {
+                    viewModel.clearCart()
+                    showCheckoutSheet = false
+                },
                 onOpenTablePicker = { showTableSelectorSheet = true },
                 onPlaceTableOrder = { tableLabel, name, phone, redeemPts, extraDisc, discLbl, promo, billing, notes ->
                     viewModel.placeCustomerTableOrder(
@@ -973,6 +1171,7 @@ private fun CodCheckoutSheetContent(
     availablePoints: Long,
     config: RestaurantConfig?,
     isBusy: Boolean,
+    onClearCart: () -> Unit = {},
     onOpenTablePicker: () -> Unit,
     onPlaceTableOrder: (tableLabel: String, name: String, phone: String, redeemPts: Long, extraDiscPkr: Long, discLabel: String, promoCode: String, billing: OrderBillingBreakdown, notes: String) -> Unit,
     onPlaceOrder: (name: String, phone: String, address: String, location: CapturedLocation, redeemPts: Long, extraDiscPkr: Long, discLabel: String, promoCode: String, billing: OrderBillingBreakdown, notes: String) -> Unit
@@ -1153,6 +1352,18 @@ private fun CodCheckoutSheetContent(
                             style = MonoPriceStyle,
                             color = SmokedAmber
                         )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onClearCart,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("checkout_clear_cart_btn")
+                    ) {
+                        Text("Clear Cart", color = CrimsonEmber, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

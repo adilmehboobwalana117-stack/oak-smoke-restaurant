@@ -114,7 +114,6 @@ import com.example.ui.components.StaffAppLockedScreen
 import com.example.ui.components.StartupUpdateGateScreen
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TopBarQrPwaActionButton
-import com.example.ui.components.TopInstalledPwaQrStrip
 import com.example.ui.screens.CustomerMenuScreen
 import com.example.ui.screens.CustomerOrdersReservationsScreen
 import com.example.ui.screens.GuestCustomerShell
@@ -427,7 +426,6 @@ private fun OakAndSmokeShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedDestId by remember { mutableStateOf("menu") }
     var customerHubInitialTab by remember { mutableIntStateOf(0) }
-    var showTopPwaQrStrip by remember { mutableStateOf(true) }
     var showPwaQrModal by remember { mutableStateOf(false) }
     var showIncomingQueueSheet by remember { mutableStateOf(false) }
     var rejectCandidateOrder by remember { mutableStateOf<OrderRecord?>(null) }
@@ -558,13 +556,27 @@ private fun OakAndSmokeShell(
     }
 
     val configPublicUrl = config?.publicDownloadUrl.orEmpty()
-    LaunchedEffect(config?.publicDownloadUrl) {
+    val configLatestVersionCode = (config?.latestAppVersionCode?.toInt() ?: BuildConfig.VERSION_CODE)
+        .coerceAtLeast(BuildConfig.VERSION_CODE)
+    val configLatestVersionName = config?.latestAppVersionName?.ifBlank { BuildConfig.VERSION_NAME }
+        ?: BuildConfig.VERSION_NAME
+    LaunchedEffect(config?.publicDownloadUrl, config?.latestAppVersionCode, config?.latestAppVersionName) {
         config?.let { cfg ->
             AppPwaQrService.cachePublicDownloadUrl(context, cfg.publicDownloadUrl)
+            AppPwaQrService.cacheLatestAppVersion(
+                context = context,
+                versionCode = cfg.latestAppVersionCode.toInt(),
+                versionName = cfg.latestAppVersionName
+            )
         }
     }
-    val activePublicQrUrl = remember(configPublicUrl, context) {
-        AppPwaQrService.resolveTargetUrl(context, AppDownloadTarget.PUBLIC_DOWNLOAD, configPublicUrl)
+    val activePublicQrUrl = remember(configPublicUrl, configLatestVersionCode, context) {
+        AppPwaQrService.resolveTargetUrl(
+            context = context,
+            target = AppDownloadTarget.PUBLIC_DOWNLOAD,
+            configPublicUrl = configPublicUrl,
+            latestVersionCode = configLatestVersionCode
+        )
     }
 
     // Apply scanned Table QR deep link straight into Customer Dine-In Menu
@@ -831,14 +843,6 @@ private fun OakAndSmokeShell(
                             modifier = Modifier.widthIn(max = maxContentWidth)
                         )
                     }
-                    TopInstalledPwaQrStrip(
-                        visible = showTopPwaQrStrip,
-                        qrUrl = activePublicQrUrl,
-                        onOpenQrModal = { showPwaQrModal = true },
-                        onDownloadPwa = { showPwaQrModal = true },
-                        onDismiss = { showTopPwaQrStrip = false },
-                        modifier = Modifier.widthIn(max = maxContentWidth)
-                    )
                     if (effectiveRole != UserRoleTier.OWNER &&
                         effectiveRole != UserRoleTier.CUSTOMER &&
                         accessDecision.allowed &&
@@ -893,7 +897,8 @@ private fun OakAndSmokeShell(
                                 )
                                 "orders" -> CustomerOrdersReservationsScreen(
                                     viewModel = viewModel,
-                                    initialTab = customerHubInitialTab
+                                    initialTab = customerHubInitialTab,
+                                    onNavigateToMenu = { selectedDestId = "menu" }
                                 )
                                 "rider" -> RiderPortalScreen(viewModel = viewModel)
                                 "staff" -> StaffOperationsScreen(viewModel = viewModel)
@@ -924,7 +929,9 @@ private fun OakAndSmokeShell(
             canEditDownloadUrl = effectiveRole == UserRoleTier.OWNER || effectiveRole == UserRoleTier.MANAGER,
             onSaveCustomDownloadUrl = { updatedUrl ->
                 viewModel.updatePublicDownloadUrl(updatedUrl)
-            }
+            },
+            latestVersionCode = configLatestVersionCode,
+            latestVersionName = configLatestVersionName
         )
     }
 

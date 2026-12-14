@@ -33,6 +33,7 @@ import com.example.data.RoleGrant
 import com.example.data.SalaryCycle
 import com.example.data.SalaryPaymentMethod
 import com.example.data.SalaryPayoutStatus
+import com.example.data.PrinterPaperSize
 import com.example.data.SavedThermalPrinter
 import com.example.data.SeatingZone
 import com.example.data.SpiceLevel
@@ -43,6 +44,7 @@ import com.example.data.StaffShiftType
 import com.example.data.UserProfile
 import com.example.data.UserRoleTier
 import com.example.data.VendorPaymentMethod
+import com.example.data.cartItemKey
 import com.example.data.computeStaffCredHash
 import com.example.data.currentMonthKey
 import com.example.data.currentTimeHHmm
@@ -227,6 +229,9 @@ class RestaurantViewModel(
 
     private val _savedThermalPrinter = MutableStateFlow(OfflinePosVault.loadPrinterPreference(appContext))
     val savedThermalPrinter: StateFlow<SavedThermalPrinter?> = _savedThermalPrinter.asStateFlow()
+
+    private val _printerPaperSize = MutableStateFlow(OfflinePosVault.loadPrinterPaperSize(appContext))
+    val printerPaperSize: StateFlow<PrinterPaperSize> = _printerPaperSize.asStateFlow()
 
     private val _selectedDutyMonthKey = MutableStateFlow(currentMonthKey())
     val selectedDutyMonthKey: StateFlow<String> = _selectedDutyMonthKey.asStateFlow()
@@ -469,6 +474,12 @@ class RestaurantViewModel(
             config.collect { cfg ->
                 if (cfg != null) {
                     OfflinePosVault.cacheRestaurantConfig(appContext, cfg)
+                    if (cfg.restaurantPhoneNumber.isNotBlank()) {
+                        OfflinePosVault.saveRestaurantPhoneNumber(appContext, cfg.restaurantPhoneNumber)
+                    }
+                    if (cfg.ownerWhatsAppNumber.isNotBlank()) {
+                        OfflinePosVault.saveOwnerWhatsAppNumber(appContext, cfg.ownerWhatsAppNumber)
+                    }
                     _orderAlarmEnabled.value = cfg.incomingOrderAlarmEnabled
                 }
             }
@@ -520,6 +531,14 @@ class RestaurantViewModel(
     fun updateThermalPrinter(printer: SavedThermalPrinter?) {
         OfflinePosVault.savePrinterPreference(appContext, printer)
         _savedThermalPrinter.value = printer
+        _printerPaperSize.value = OfflinePosVault.loadPrinterPaperSize(appContext)
+    }
+
+    fun updatePrinterPaperSize(size: PrinterPaperSize) {
+        OfflinePosVault.savePrinterPaperSize(appContext, size)
+        _printerPaperSize.value = size
+        _savedThermalPrinter.value = OfflinePosVault.loadPrinterPreference(appContext)
+        _snackbarMessage.value = "Printer paper size set to ${size.displayLabel} (${size.subtitle})."
     }
 
     fun syncQueuedOfflineDataNow(silent: Boolean = false) {
@@ -704,6 +723,51 @@ class RestaurantViewModel(
                 if (qty > 0) put(id, (get(id) ?: 0) + qty)
             }
         }
+    }
+
+    /**
+     * Re-adds available items from a previous order into the active customer cart for 1-tap reordering.
+     */
+    fun reorderFromOrder(order: OrderRecord): Int {
+        val availableMenu = ((menuState.value as? UiState.Success)?.data ?: emptyList())
+            .filter { it.available }
+        if (availableMenu.isEmpty()) {
+            _snackbarMessage.value = "Menu is still loading. Try again in a moment."
+            return 0
+        }
+        val nextCart = _cartQuantities.value.toMutableMap()
+        var addedCount = 0
+        val detailLines = order.itemsDetail
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+
+        for (rawLine in detailLines) {
+            val parts = rawLine.split("||")
+            val qty = parts.getOrNull(0)?.trim()?.toIntOrNull()?.coerceIn(1, 25) ?: continue
+            val displayName = parts.getOrNull(1)?.trim().orEmpty()
+            if (displayName.isBlank()) continue
+            val matchedDish = availableMenu.firstOrNull { dish ->
+                displayName.equals(dish.name, ignoreCase = true) ||
+                    displayName.startsWith("${dish.name} (", ignoreCase = true)
+            } ?: continue
+            val varieties = matchedDish.parsedVarieties()
+            val varietyMatch = varieties.firstOrNull { v ->
+                displayName.contains("(${v.label})", ignoreCase = true)
+            } ?: varieties.first()
+            val key = cartItemKey(matchedDish.id, varietyMatch.label)
+            nextCart[key] = (nextCart[key] ?: 0) + qty
+            addedCount += qty
+        }
+
+        if (addedCount > 0) {
+            _cartQuantities.value = nextCart
+            _snackbarMessage.value = "Added $addedCount item(s) from ${order.orderNumber} to your cart."
+        } else {
+            _snackbarMessage.value = "Those dishes are currently unavailable on the live menu."
+        }
+        return addedCount
     }
 
     private fun runMutation(successMsg: String? = null, block: suspend () -> Result<Any>) {
@@ -1627,8 +1691,17 @@ class RestaurantViewModel(
         minSupportedVersionCode: Long = 1L,
         latestAppVersionName: String = "5.0",
         updateReleaseNotes: String = "",
-        forceUpdateRequired: Boolean = false
+        forceUpdateRequired: Boolean = false,
+        restaurantPhoneNumber: String = "",
+        ownerWhatsAppNumber: String = ""
     ) {
+        val isOwner = effectiveRole.value == UserRoleTier.OWNER
+        if (isOwner && restaurantPhoneNumber.isNotBlank()) {
+            OfflinePosVault.saveRestaurantPhoneNumber(appContext, restaurantPhoneNumber)
+        }
+        if (isOwner && ownerWhatsAppNumber.isNotBlank()) {
+            OfflinePosVault.saveOwnerWhatsAppNumber(appContext, ownerWhatsAppNumber)
+        }
         runMutation("App Control settings saved & synced to all devices!") {
             adminRepo.updateAppControlConfig(
                 storeOpen = storeOpen,
@@ -1649,8 +1722,53 @@ class RestaurantViewModel(
                 minSupportedVersionCode = minSupportedVersionCode,
                 latestAppVersionName = latestAppVersionName,
                 updateReleaseNotes = updateReleaseNotes,
-                forceUpdateRequired = forceUpdateRequired
+                forceUpdateRequired = forceUpdateRequired,
+                includeOwnerWhatsAppNumber = isOwner,
+                restaurantPhoneNumber = restaurantPhoneNumber,
+                ownerWhatsAppNumber = ownerWhatsAppNumber
             )
+        }
+    }
+
+    fun updateContactPhoneNumbers(
+        restaurantPhoneNumber: String,
+        ownerWhatsAppNumber: String
+    ) {
+        if (effectiveRole.value != UserRoleTier.OWNER) {
+            showMessage("Only the Owner can update Restaurant or Owner mobile numbers.")
+            return
+        }
+        val cleanRestaurant = restaurantPhoneNumber.trim().take(24)
+        val cleanOwner = ownerWhatsAppNumber.trim().take(24)
+        if (cleanRestaurant.isBlank() || cleanOwner.isBlank()) {
+            showMessage("Please enter both the Restaurant mobile number and Owner WhatsApp number.")
+            return
+        }
+        OfflinePosVault.saveRestaurantPhoneNumber(appContext, cleanRestaurant)
+        OfflinePosVault.saveOwnerWhatsAppNumber(appContext, cleanOwner)
+        runMutation("Restaurant & Owner mobile numbers updated live!") {
+            adminRepo.updateContactPhoneNumbers(
+                restaurantPhoneNumber = cleanRestaurant,
+                ownerWhatsAppNumber = cleanOwner
+            )
+        }
+    }
+
+    fun saveOwnerWhatsAppForEndDay(phone: String) {
+        val cleaned = phone.trim().take(24)
+        if (cleaned.isNotBlank()) {
+            OfflinePosVault.saveOwnerWhatsAppNumber(appContext, cleaned)
+        }
+        if (effectiveRole.value == UserRoleTier.OWNER && cleaned.isNotBlank()) {
+            viewModelScope.launch {
+                adminRepo.updateOwnerWhatsAppNumber(cleaned)
+            }
+        }
+    }
+
+    fun closeStoreForEndDay() {
+        runMutation("Day closed — restaurant marked CLOSED for customers.") {
+            adminRepo.setStoreOpenStatus(false)
         }
     }
 

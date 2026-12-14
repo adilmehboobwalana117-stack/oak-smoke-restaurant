@@ -2054,7 +2054,10 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
         minSupportedVersionCode: Long = 1L,
         latestAppVersionName: String = "5.0",
         updateReleaseNotes: String = "",
-        forceUpdateRequired: Boolean = false
+        forceUpdateRequired: Boolean = false,
+        includeOwnerWhatsAppNumber: Boolean = false,
+        restaurantPhoneNumber: String = "",
+        ownerWhatsAppNumber: String = ""
     ): Result<Unit> {
         val path = "restaurantConfig/oak_and_smoke"
         return try {
@@ -2065,27 +2068,91 @@ class AdminFinanceRepository(private val db: FirebaseFirestore) {
                     "Download link must start with https:// (max 300 chars)."
                 }
             }
+            val payload = mutableMapOf<String, Any>(
+                "storeOpen" to storeOpen,
+                "storeNoticeBanner" to storeNoticeBanner.trim().take(200),
+                "codDeliveryEnabled" to codDeliveryEnabled,
+                "tableQrOrderingEnabled" to tableQrOrderingEnabled,
+                "takeawayEnabled" to takeawayEnabled,
+                "reservationsEnabled" to reservationsEnabled,
+                "deliveryFeePkr" to deliveryFeePkr.coerceIn(0L, 50000L),
+                "freeDeliveryThresholdPkr" to freeDeliveryThresholdPkr.coerceIn(0L, 500000L),
+                "minOrderPkr" to minOrderPkr.coerceIn(0L, 100000L),
+                "serviceChargePercent" to serviceChargePercent.coerceIn(0L, 30L),
+                "incomingOrderAlarmEnabled" to incomingOrderAlarmEnabled,
+                "incomingOrderAlarmSeconds" to incomingOrderAlarmSeconds.coerceIn(30L, 600L),
+                "autoPrintDailyReport" to autoPrintDailyReport,
+                "publicDownloadUrl" to cleanUrl,
+                "latestAppVersionCode" to latestAppVersionCode.coerceIn(1L, 1000000L),
+                "minSupportedVersionCode" to minSupportedVersionCode.coerceIn(1L, 1000000L),
+                "latestAppVersionName" to latestAppVersionName.trim().ifBlank { "5.0" }.take(32),
+                "updateReleaseNotes" to updateReleaseNotes.trim().take(300),
+                "forceUpdateRequired" to forceUpdateRequired,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (includeOwnerWhatsAppNumber) {
+                payload["restaurantPhoneNumber"] = restaurantPhoneNumber.trim().take(24)
+                payload["ownerWhatsAppNumber"] = ownerWhatsAppNumber.trim().take(24)
+            }
+            db.collection("restaurantConfig").document("oak_and_smoke").update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateContactPhoneNumbers(
+        restaurantPhoneNumber: String,
+        ownerWhatsAppNumber: String
+    ): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            db.collection("restaurantConfig").document("oak_and_smoke").update(
+                mapOf(
+                    "restaurantPhoneNumber" to restaurantPhoneNumber.trim().take(24),
+                    "ownerWhatsAppNumber" to ownerWhatsAppNumber.trim().take(24),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateOwnerWhatsAppNumber(phone: String): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
+            db.collection("restaurantConfig").document("oak_and_smoke").update(
+                mapOf(
+                    "ownerWhatsAppNumber" to phone.trim().take(24),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setStoreOpenStatus(storeOpen: Boolean): Result<Unit> {
+        val path = "restaurantConfig/oak_and_smoke"
+        return try {
+            requireUserId()
             db.collection("restaurantConfig").document("oak_and_smoke").update(
                 mapOf(
                     "storeOpen" to storeOpen,
-                    "storeNoticeBanner" to storeNoticeBanner.trim().take(200),
-                    "codDeliveryEnabled" to codDeliveryEnabled,
-                    "tableQrOrderingEnabled" to tableQrOrderingEnabled,
-                    "takeawayEnabled" to takeawayEnabled,
-                    "reservationsEnabled" to reservationsEnabled,
-                    "deliveryFeePkr" to deliveryFeePkr.coerceIn(0L, 50000L),
-                    "freeDeliveryThresholdPkr" to freeDeliveryThresholdPkr.coerceIn(0L, 500000L),
-                    "minOrderPkr" to minOrderPkr.coerceIn(0L, 100000L),
-                    "serviceChargePercent" to serviceChargePercent.coerceIn(0L, 30L),
-                    "incomingOrderAlarmEnabled" to incomingOrderAlarmEnabled,
-                    "incomingOrderAlarmSeconds" to incomingOrderAlarmSeconds.coerceIn(30L, 600L),
-                    "autoPrintDailyReport" to autoPrintDailyReport,
-                    "publicDownloadUrl" to cleanUrl,
-                    "latestAppVersionCode" to latestAppVersionCode.coerceIn(1L, 1000000L),
-                    "minSupportedVersionCode" to minSupportedVersionCode.coerceIn(1L, 1000000L),
-                    "latestAppVersionName" to latestAppVersionName.trim().ifBlank { "5.0" }.take(32),
-                    "updateReleaseNotes" to updateReleaseNotes.trim().take(300),
-                    "forceUpdateRequired" to forceUpdateRequired,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

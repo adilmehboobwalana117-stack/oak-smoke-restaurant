@@ -22,6 +22,91 @@ data class OfflineStaffSession(
     val roleTier: UserRoleTier
 )
 
+enum class PrinterPaperSize(
+    val shortLabel: String,
+    val displayLabel: String,
+    val subtitle: String,
+    val widthMm: Int,
+    val escPosCols: Int,
+    val pdfWidthPt: Int,
+    val pdfHeightPt: Int,
+    val isThermalRoll: Boolean
+) {
+    THERMAL_58MM(
+        shortLabel = "58mm",
+        displayLabel = "58mm Thermal",
+        subtitle = "2-inch roll · 32 chars/line",
+        widthMm = 58,
+        escPosCols = 32,
+        pdfWidthPt = 164,
+        pdfHeightPt = 595,
+        isThermalRoll = true
+    ),
+    THERMAL_76MM(
+        shortLabel = "76mm",
+        displayLabel = "76mm Thermal",
+        subtitle = "3-inch kitchen roll · 42 chars/line",
+        widthMm = 76,
+        escPosCols = 42,
+        pdfWidthPt = 216,
+        pdfHeightPt = 595,
+        isThermalRoll = true
+    ),
+    THERMAL_80MM(
+        shortLabel = "80mm",
+        displayLabel = "80mm Thermal",
+        subtitle = "3-inch POS roll · 48 chars/line",
+        widthMm = 80,
+        escPosCols = 48,
+        pdfWidthPt = 226,
+        pdfHeightPt = 640,
+        isThermalRoll = true
+    ),
+    ISO_A5(
+        shortLabel = "A5",
+        displayLabel = "A5 Half-Page",
+        subtitle = "148 × 210 mm slip",
+        widthMm = 148,
+        escPosCols = 48,
+        pdfWidthPt = 420,
+        pdfHeightPt = 595,
+        isThermalRoll = false
+    ),
+    ISO_A4(
+        shortLabel = "A4",
+        displayLabel = "A4 Full Page",
+        subtitle = "210 × 297 mm sheet",
+        widthMm = 210,
+        escPosCols = 48,
+        pdfWidthPt = 595,
+        pdfHeightPt = 842,
+        isThermalRoll = false
+    );
+
+    val thermalWidthMm: Int
+        get() = when (this) {
+            THERMAL_58MM -> 58
+            THERMAL_76MM -> 76
+            THERMAL_80MM, ISO_A5, ISO_A4 -> 80
+        }
+
+    companion object {
+        fun fromRaw(raw: String?): PrinterPaperSize {
+            if (raw.isNullOrBlank()) return ISO_A4
+            return entries.firstOrNull {
+                it.name.equals(raw.trim(), ignoreCase = true) ||
+                    it.shortLabel.equals(raw.trim(), ignoreCase = true)
+            } ?: ISO_A4
+        }
+
+        fun fromThermalWidthMm(widthMm: Int): PrinterPaperSize = when {
+            widthMm <= 58 -> THERMAL_58MM
+            widthMm in 59..77 -> THERMAL_76MM
+            else -> THERMAL_80MM
+        }
+    }
+}
+
 data class SavedThermalPrinter(
     val name: String,
     val address: String,
@@ -32,7 +117,7 @@ data class SavedThermalPrinter(
 /**
  * On-device Offline POS Vault (SharedPreferences JSON store).
  * Keeps hashed Staff ID/Passcode credentials, Menu (4 varieties), 25 Tables, Categories,
- * RestaurantConfig, Bluetooth Printer preferences, and locally created offline Orders & Expenses
+ * RestaurantConfig, Bluetooth Printer & Paper Size preferences, and locally created offline Orders & Expenses
  * so staff can unlock POS, take orders, update Kitchen KOT status, print bills & reports
  * with ZERO internet connection and auto-sync to Firestore when connectivity returns.
  */
@@ -45,10 +130,58 @@ object OfflinePosVault {
     private const val KEY_OFFLINE_ORDERS = "queued_offline_orders"
     private const val KEY_OFFLINE_EXPENSES = "queued_offline_expenses"
     private const val KEY_PRINTER_PREF = "saved_thermal_printer"
+    private const val KEY_PRINTER_PAPER_SIZE = "saved_printer_paper_size"
+    private const val KEY_OWNER_WHATSAPP_NUMBER = "saved_owner_whatsapp_number"
+    private const val KEY_RESTAURANT_PHONE_NUMBER = "saved_restaurant_phone_number"
     private const val KEY_LAST_CONFIG = "cached_config"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // --- PRINTER PAPER SIZE PREFERENCE (APPLIES TO BLUETOOTH, WI-FI, USB & PDF PRINTING) ---
+    fun savePrinterPaperSize(context: Context, paperSize: PrinterPaperSize) {
+        prefs(context).edit().putString(KEY_PRINTER_PAPER_SIZE, paperSize.name).apply()
+        val existingPrinter = loadPrinterPreference(context)
+        if (existingPrinter != null && existingPrinter.paperWidthMm != paperSize.thermalWidthMm) {
+            savePrinterPreference(
+                context,
+                existingPrinter.copy(paperWidthMm = paperSize.thermalWidthMm)
+            )
+        }
+    }
+
+    fun loadPrinterPaperSize(context: Context): PrinterPaperSize {
+        val stored = prefs(context).getString(KEY_PRINTER_PAPER_SIZE, null)
+        if (!stored.isNullOrBlank()) {
+            return PrinterPaperSize.fromRaw(stored)
+        }
+        val existingPrinter = loadPrinterPreference(context)
+        return if (existingPrinter != null) {
+            PrinterPaperSize.fromThermalWidthMm(existingPrinter.paperWidthMm)
+        } else {
+            PrinterPaperSize.ISO_A4
+        }
+    }
+
+    // --- OWNER PRIVATE WHATSAPP NUMBER CACHE (HIDDEN FROM CUSTOMERS — END-OF-DAY REPORT ONLY) ---
+    fun saveOwnerWhatsAppNumber(context: Context, rawPhone: String) {
+        prefs(context).edit().putString(KEY_OWNER_WHATSAPP_NUMBER, rawPhone.trim().take(24)).apply()
+    }
+
+    fun loadOwnerWhatsAppNumber(context: Context): String {
+        return prefs(context).getString(KEY_OWNER_WHATSAPP_NUMBER, "").orEmpty().trim()
+            .ifBlank { RestaurantConfig.DEFAULT_OWNER_WHATSAPP_NUMBER }
+    }
+
+    // --- PUBLIC RESTAURANT MOBILE NUMBER CACHE (SHOWN TO CUSTOMERS FOR CALL & WHATSAPP) ---
+    fun saveRestaurantPhoneNumber(context: Context, rawPhone: String) {
+        prefs(context).edit().putString(KEY_RESTAURANT_PHONE_NUMBER, rawPhone.trim().take(24)).apply()
+    }
+
+    fun loadRestaurantPhoneNumber(context: Context): String {
+        return prefs(context).getString(KEY_RESTAURANT_PHONE_NUMBER, "").orEmpty().trim()
+            .ifBlank { RestaurantConfig.DEFAULT_RESTAURANT_PHONE_NUMBER }
+    }
 
     // --- BLUETOOTH THERMAL PRINTER PREFS ---
     fun savePrinterPreference(context: Context, printer: SavedThermalPrinter?) {

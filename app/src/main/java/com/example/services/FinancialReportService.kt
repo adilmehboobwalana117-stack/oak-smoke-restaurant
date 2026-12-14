@@ -18,9 +18,11 @@ import android.print.PrintManager
 import androidx.core.content.FileProvider
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseEntry
+import com.example.data.OfflinePosVault
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
 import com.example.data.PermanentVendor
+import com.example.data.PrinterPaperSize
 import com.example.data.StaffMember
 import com.example.data.VendorPaymentMethod
 import com.example.data.currentMonthKey
@@ -215,9 +217,14 @@ object FinancialReportService {
         context.startActivity(Intent.createChooser(shareIntent, "Share ${if (isPdf) "PDF" else "Excel"} Report"))
     }
 
-    fun printFinancialReport(context: Context, snapshot: FinancialReportSnapshot) {
+    fun printFinancialReport(
+        context: Context,
+        snapshot: FinancialReportSnapshot,
+        paperSizeOverride: PrinterPaperSize? = null
+    ) {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
-        val jobName = "Oak & Smoke ${snapshot.period.displayLabel} (${snapshot.periodKey})"
+        val paperSize = paperSizeOverride ?: OfflinePosVault.loadPrinterPaperSize(context)
+        val jobName = "Oak & Smoke ${snapshot.period.displayLabel} (${snapshot.periodKey}) [${paperSize.shortLabel}]"
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -230,7 +237,7 @@ object FinancialReportService {
                     callback.onLayoutCancelled()
                     return
                 }
-                val info = PrintDocumentInfo.Builder("oak_smoke_${snapshot.periodKey}.pdf")
+                val info = PrintDocumentInfo.Builder("oak_smoke_${snapshot.periodKey}_${paperSize.shortLabel}.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                     .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
                     .build()
@@ -243,7 +250,11 @@ object FinancialReportService {
                 cancellationSignal: CancellationSignal?,
                 callback: WriteResultCallback
             ) {
-                val doc = createPdfDocument(snapshot)
+                val doc = if (paperSize.isThermalRoll) {
+                    createThermalPdfDocument(snapshot, paperSize)
+                } else {
+                    createPdfDocument(snapshot, paperSize)
+                }
                 try {
                     FileOutputStream(destination.fileDescriptor).use { out ->
                         doc.writeTo(out)
@@ -256,11 +267,148 @@ object FinancialReportService {
                 }
             }
         }
-        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+        printManager.print(
+            jobName,
+            adapter,
+            PrintAttributes.Builder()
+                .setMediaSize(OrderPrintService.resolvePrintMediaSize(paperSize))
+                .setColorMode(
+                    if (paperSize.isThermalRoll) PrintAttributes.COLOR_MODE_MONOCHROME
+                    else PrintAttributes.COLOR_MODE_COLOR
+                )
+                .build()
+        )
     }
 
-    private fun createPdfDocument(snapshot: FinancialReportSnapshot): PdfDocument {
+    private fun createThermalPdfDocument(
+        snapshot: FinancialReportSnapshot,
+        paperSize: PrinterPaperSize
+    ): PdfDocument {
         val doc = PdfDocument()
+        val pageWidth = paperSize.pdfWidthPt
+        val pageHeight = paperSize.pdfHeightPt
+        val isCompact = paperSize == PrinterPaperSize.THERMAL_58MM
+        val margin = if (isCompact) 7f else 10f
+        val rightX = pageWidth - margin
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = if (isCompact) 10.5f else 12f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = if (isCompact) 7.8f else 8.8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val boldRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = if (isCompact) 7.8f else 8.8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = if (isCompact) 7.2f else 8.2f
+            typeface = Typeface.MONOSPACE
+        }
+        val bodyRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = if (isCompact) 7.2f else 8.2f
+            typeface = Typeface.MONOSPACE
+            textAlign = Paint.Align.RIGHT
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            strokeWidth = 0.8f
+        }
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        var canvas: Canvas = page.canvas
+        var y = 18f
+
+        fun ensureSpace(needed: Float) {
+            if (y + needed > pageHeight - 16f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                canvas = page.canvas
+                y = 18f
+            }
+        }
+
+        fun drawRow(left: String, right: String, bold: Boolean = false) {
+            ensureSpace(12f)
+            canvas.drawText(left, margin, y, if (bold) boldPaint else bodyPaint)
+            canvas.drawText(right, rightX, y, if (bold) boldRight else bodyRight)
+            y += if (isCompact) 10.5f else 11.5f
+        }
+
+        val cx = pageWidth / 2f
+        canvas.drawText("OAK & SMOKE HASILPUR", cx, y, titlePaint)
+        y += 11f
+        canvas.drawText("${snapshot.period.displayLabel} (${paperSize.shortLabel})", cx, y, bodyPaint.apply { textAlign = Paint.Align.CENTER })
+        bodyPaint.textAlign = Paint.Align.LEFT
+        y += 10f
+        canvas.drawText("Period: ${snapshot.periodKey}", margin, y, bodyPaint)
+        y += 7f
+        canvas.drawLine(margin, y, rightX, y, linePaint)
+        y += 11f
+
+        drawRow("Delivered Orders:", "${snapshot.deliveredOrderCount}")
+        drawRow("Gross Sales:", formatPkr(snapshot.grossSalesPkr))
+        drawRow("Total Expenses:", formatPkr(snapshot.totalExpensesPkr))
+        canvas.drawLine(margin, y - 3f, rightX, y - 3f, linePaint)
+        y += 6f
+        drawRow("NET PROFIT:", formatPkr(snapshot.netProfitPkr), bold = true)
+        canvas.drawLine(margin, y - 3f, rightX, y - 3f, linePaint)
+        y += 8f
+
+        val nonZeroCats = snapshot.expensesByCategory.filter { it.value > 0L }
+        if (nonZeroCats.isNotEmpty()) {
+            ensureSpace(16f)
+            canvas.drawText("EXPENSES BY CATEGORY", margin, y, boldPaint)
+            y += 11f
+            nonZeroCats.forEach { (cat, amt) ->
+                drawRow(cat.displayLabel.take(if (isCompact) 16 else 22), formatPkr(amt))
+            }
+            canvas.drawLine(margin, y - 3f, rightX, y - 3f, linePaint)
+            y += 8f
+        }
+
+        if (snapshot.filteredExpenses.isNotEmpty()) {
+            ensureSpace(16f)
+            canvas.drawText("DAILY EXPENSES (${snapshot.filteredExpenses.size})", margin, y, boldPaint)
+            y += 11f
+            snapshot.filteredExpenses.take(30).forEach { exp ->
+                val maxTitle = if (isCompact) 16 else 22
+                drawRow(exp.title.take(maxTitle), formatPkr(exp.amountPkr), bold = true)
+                val vMeta = buildList {
+                    if (exp.vendorName.isNotBlank()) add(exp.vendorName.take(16))
+                    add(VendorPaymentMethod.fromRaw(exp.paymentMethod).displayLabel)
+                }.joinToString(" | ")
+                if (vMeta.isNotBlank()) {
+                    ensureSpace(10f)
+                    canvas.drawText("  $vMeta", margin, y, bodyPaint)
+                    y += 9.5f
+                }
+            }
+        }
+        doc.finishPage(page)
+        return doc
+    }
+
+    private fun createPdfDocument(
+        snapshot: FinancialReportSnapshot,
+        paperSize: PrinterPaperSize = PrinterPaperSize.ISO_A4
+    ): PdfDocument {
+        val doc = PdfDocument()
+        val isA5 = paperSize == PrinterPaperSize.ISO_A5
+        val pageW = if (isA5) 420 else 595
+        val pageH = if (isA5) 595 else 842
+        val scale = if (isA5) 420f / 595f else 1f
 
         val headerBg = Paint().apply { color = Color.parseColor("#1C1714") }
         val accentPaint = Paint().apply { color = Color.parseColor("#E69445") }
@@ -306,8 +454,8 @@ object FinancialReportService {
         }
 
         var pageNum = 1
-        var page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
-        var canvas: Canvas = page.canvas
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var canvas: Canvas = page.canvas.apply { if (scale != 1f) scale(scale, scale) }
 
         fun drawBrandedHeader(c: Canvas, subLabel: String) {
             c.drawRect(0f, 0f, 595f, 82f, headerBg)
@@ -321,8 +469,8 @@ object FinancialReportService {
             if (y + neededHeight > 805f) {
                 doc.finishPage(page)
                 pageNum += 1
-                page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
-                canvas = page.canvas
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                canvas = page.canvas.apply { if (scale != 1f) scale(scale, scale) }
                 drawBrandedHeader(
                     canvas,
                     "${snapshot.period.displayLabel.uppercase()} · ${snapshot.periodKey} · PAGE $pageNum"

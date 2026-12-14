@@ -366,7 +366,9 @@ private fun StaffDirectoryKycPane(viewModel: RestaurantViewModel) {
             configPublicDownloadUrl = config?.publicDownloadUrl.orEmpty(),
             canEditDownloadUrl = effectiveRole == UserRoleTier.OWNER || effectiveRole == UserRoleTier.MANAGER,
             onSaveCustomDownloadUrl = { viewModel.updatePublicDownloadUrl(it) },
-            initialTarget = AppDownloadTarget.STAFF_PORTAL
+            initialTarget = AppDownloadTarget.STAFF_PORTAL,
+            latestVersionCode = config?.latestAppVersionCode?.toInt() ?: 0,
+            latestVersionName = config?.latestAppVersionName.orEmpty()
         )
     }
 

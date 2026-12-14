@@ -85,8 +85,7 @@ service cloud.firestore {
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
-    function isValidRestaurantCoreAndLoyalty() {
-      let d = request.resource.data;
+    function isValidRestaurantCoreAndLoyalty(d) {
       return d.restaurantName is string && d.restaurantName.size() >= 2 && d.restaurantName.size() <= 100 &&
         d.currency == 'PKR' &&
         d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
@@ -110,8 +109,7 @@ service cloud.firestore {
         isValidTimestamp(d.updatedAt);
     }
 
-    function isValidRestaurantOpsAndApp() {
-      let d = request.resource.data;
+    function isValidRestaurantOpsAndApp(d) {
       return (!('codDeliveryEnabled' in d) || d.codDeliveryEnabled is bool) &&
         (!('tableQrOrderingEnabled' in d) || d.tableQrOrderingEnabled is bool) &&
         (!('takeawayEnabled' in d) || d.takeawayEnabled is bool) &&
@@ -144,13 +142,16 @@ service cloud.firestore {
         (!('deliveryTimeEnforced' in d) || d.deliveryTimeEnforced is bool) &&
         (!('staffAutoLockEnabled' in d) || d.staffAutoLockEnabled is bool) &&
         (!('staffAutoLockGraceMinutes' in d) || (d.staffAutoLockGraceMinutes is int && d.staffAutoLockGraceMinutes >= 0 && d.staffAutoLockGraceMinutes <= 360)) &&
-        (!('staffRequireOwnerTimePermission' in d) || d.staffRequireOwnerTimePermission is bool);
+        (!('staffRequireOwnerTimePermission' in d) || d.staffRequireOwnerTimePermission is bool) &&
+        (!('restaurantPhoneNumber' in d) || (d.restaurantPhoneNumber is string && d.restaurantPhoneNumber.size() <= 24)) &&
+        (!('ownerWhatsAppNumber' in d) || (d.ownerWhatsAppNumber is string && d.ownerWhatsAppNumber.size() <= 24));
     }
 
     function isValidRestaurantConfig() {
-      return request.resource.data.keys().size() <= 54 &&
-        isValidRestaurantCoreAndLoyalty() &&
-        isValidRestaurantOpsAndApp();
+      let d = request.resource.data;
+      return d.keys().size() <= 56 &&
+        isValidRestaurantCoreAndLoyalty(d) &&
+        isValidRestaurantOpsAndApp(d);
     }
 
     function isValidRoleGrant(data) {
@@ -612,21 +613,22 @@ service cloud.firestore {
         isValidRestaurantConfig();
       allow update: if isSignedIn() &&
         configId == 'oak_and_smoke' &&
-        isOwner() &&
         request.resource.data.createdAt == resource.data.createdAt &&
-        isValidRestaurantConfig();
-      allow update: if isSignedIn() &&
-        configId == 'oak_and_smoke' &&
-        hasRoleGrant(['MANAGER']) &&
-        request.resource.data.createdAt == resource.data.createdAt &&
-        request.resource.data.ownerUid == resource.data.ownerUid &&
-        request.resource.data.ownerInitialized == resource.data.ownerInitialized &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'taxLabel', 'dineInTaxEnabled', 'dineInTaxPercent', 'dineInServiceChargeEnabled',
-          'deliveryFeeEnabled', 'deliveryTaxEnabled', 'deliveryTaxPercent',
-          'takeawayTaxEnabled', 'takeawayTaxPercent',
-          'staffAutoLockEnabled', 'staffAutoLockGraceMinutes', 'staffRequireOwnerTimePermission'
-        ]) &&
+        (
+          isOwner() ||
+          (
+            hasRoleGrant(['MANAGER']) &&
+            request.resource.data.ownerUid == resource.data.ownerUid &&
+            request.resource.data.ownerInitialized == resource.data.ownerInitialized &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'taxLabel', 'dineInTaxEnabled', 'dineInTaxPercent', 'dineInServiceChargeEnabled',
+              'deliveryFeeEnabled', 'deliveryTaxEnabled', 'deliveryTaxPercent',
+              'takeawayTaxEnabled', 'takeawayTaxPercent',
+              'staffAutoLockEnabled', 'staffAutoLockGraceMinutes', 'staffRequireOwnerTimePermission',
+              'restaurantPhoneNumber', 'ownerWhatsAppNumber'
+            ])
+          )
+        ) &&
         isValidRestaurantConfig();
       allow delete: if false;
     }

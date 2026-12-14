@@ -260,6 +260,80 @@
       padding: 4px 10px; border-radius: 8px; background: var(--red); color: var(--dark-ink);
     }
 
+    /* All Menu Categories Front-Page Grid (No Horizontal Sliding) */
+    .cat-front-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      gap: 8px;
+      margin: 10px 0 6px;
+    }
+    .cat-tile {
+      display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
+      gap: 4px; padding: 10px 12px; border-radius: 12px; text-align: left;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.08s ease;
+    }
+    .cat-tile:hover { border-color: rgba(230,148,69,0.65); background: #312721; }
+    .cat-tile.active { background: rgba(230,148,69,0.2); border-color: var(--amber); color: var(--amber); }
+    .cat-tile .cat-name { font-weight: 700; font-size: 13px; line-height: 1.2; }
+    .cat-tile .cat-count { font-size: 11px; color: var(--muted); }
+    .cat-tile.active .cat-count { color: var(--text); }
+
+    /* Compact Continuous Video-Like Auto-Sliding Dish Reel */
+    .dish-reel-card {
+      border: 1px solid rgba(230,148,69,0.5);
+      background: linear-gradient(180deg, rgba(230,148,69,0.08), var(--surface));
+      border-radius: 14px;
+      padding: 10px 12px 12px;
+      margin-bottom: 12px;
+      overflow: hidden;
+    }
+    .dish-reel-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+    }
+    .reel-live-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block;
+      animation: emberPulse 1.4s infinite ease-in-out;
+    }
+    .dish-reel-viewport {
+      overflow: hidden; width: 100%; position: relative;
+      mask-image: linear-gradient(to right, transparent 0%, #000 3%, #000 97%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 3%, #000 97%, transparent 100%);
+    }
+    @keyframes dishReelMarquee {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .dish-reel-track {
+      display: flex; gap: 10px; width: max-content;
+      animation: dishReelMarquee 38s linear infinite;
+    }
+    .dish-reel-viewport:hover .dish-reel-track,
+    .dish-reel-track.paused {
+      animation-play-state: paused;
+    }
+    .reel-slide {
+      width: 214px; flex-shrink: 0; border-radius: 12px; padding: 10px 12px;
+      border: 1px solid var(--border);
+      background: linear-gradient(145deg, #2D231D, #1A1411);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      cursor: pointer; transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+    .reel-slide:hover { border-color: var(--amber); transform: translateY(-2px); }
+    .reel-slide.in-cart { border-color: var(--green); }
+    .cash-calc-box {
+      padding: 9px 10px; border-radius: 10px; background: var(--bg);
+      border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px;
+    }
+    .kbd-hint {
+      font-size: 11px; color: var(--muted); text-align: center;
+      padding-top: 6px; border-top: 1px dashed var(--border);
+    }
+    .kbd-hint kbd {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, monospace; color: var(--amber);
+    }
+
     #print-area { display: none; }
     @media print {
       body > *:not(#print-area) { display: none !important; }
@@ -267,10 +341,15 @@
         display: block !important;
         color: #000 !important;
         background: #fff !important;
-        font-family: monospace;
-        padding: 12px;
+        font-family: ui-monospace, "Courier New", monospace;
+        margin: 0 auto;
         max-width: 100%;
       }
+      #print-area.paper-58mm { width: 54mm; font-size: 11px; padding: 2mm; }
+      #print-area.paper-76mm { width: 72mm; font-size: 12px; padding: 3mm; }
+      #print-area.paper-80mm { width: 76mm; font-size: 12px; padding: 3mm; }
+      #print-area.paper-A5 { width: 140mm; font-size: 13px; padding: 8mm; font-family: -apple-system, Segoe UI, sans-serif; }
+      #print-area.paper-A4 { width: 196mm; font-size: 14px; padding: 10mm; font-family: -apple-system, Segoe UI, sans-serif; }
     }
     @media (max-width: 960px) {
       .layout { grid-template-columns: 1fr; }
@@ -330,10 +409,18 @@
     <div class="header-actions">
       <span id="net-pill" class="pill online">● Online · Offline Ready</span>
       <span id="queue-pill" class="pill amber" style="display:none">0 Pending Sync</span>
+      <select id="header-paper-size" title="Printer Paper Size" onchange="setPrinterPaperSize(this.value)" style="width:auto;padding:6px 9px;font-size:12px;font-weight:700;">
+        <option value="58mm">🖨 58mm Thermal</option>
+        <option value="76mm">🖨 76mm Thermal</option>
+        <option value="80mm" selected>🖨 80mm Thermal</option>
+        <option value="A5">🖨 A5 Sheet</option>
+        <option value="A4">🖨 A4 Full Page</option>
+      </select>
+      <button id="header-end-day-btn" class="btn-sm btn-copper" onclick="openEndDayModal()" title="Close Day &amp; Send Owner WhatsApp Report (F8)">🌙 End Day</button>
       <button id="alarm-toggle-btn" class="btn-sm" onclick="toggleOrderAlarm()">🔔 3-Min Alarm: ON</button>
       <button id="alarm-test-btn" class="btn-sm" onclick="toggleTestOrderAlarm()">▶ Test Sound</button>
       <button id="download-app-btn" onclick="openPublicDownloadModal()">📱 Get App (Android &amp; iOS)</button>
-      <button id="install-pc-btn" class="btn-primary">⬇ Install on PC</button>
+      <button id="install-pc-btn" class="btn-primary">⬇ Install on Laptop / PC</button>
     </div>
   </header>
 
@@ -349,7 +436,7 @@
       <button class="nav-btn" data-portal="customer"><span>🍽️ Customer Digital Menu</span></button>
       <div class="nav-footer">
         <div><strong>PC Offline Storage:</strong> Active</div>
-        <div>Install via Chrome/Edge for Start Menu &amp; Desktop icon.</div>
+        <div id="nav-install-hint">Install via Chrome/Edge for Start Menu &amp; Desktop icon.</div>
         <a href="./index.html">Google Play Privacy Policy</a>
       </div>
     </aside>
@@ -454,7 +541,10 @@
       globalDiscountPercent: 0,
       globalDiscountLabel: 'Special Offer',
       promoCode: '',
-      promoDiscountPercent: 0
+      promoDiscountPercent: 0,
+      restaurantPhoneNumber: '+923064621122',
+      ownerWhatsAppNumber: '+923070666586',
+      printerPaperSize: '80mm'
     };
     const DEFAULT_STAFF = [
       { id: 'stf_1', staffId: 'OS-MGR-01', fullName: 'Manager Ali', roleTier: 'MANAGER', shift: 'FULL_DAY', monthlySalaryPkr: 55000, dailyWagePkr: 1900, salaryCycle: 'MONTHLY', phone: '0300-1112233', cnicNumber: '', profilePhotoBase64: '', cnicFrontPhotoBase64: '', cnicBackPhotoBase64: '' },
@@ -502,6 +592,8 @@
       deliveryAddress: '',
       notes: '',
       posDiscountPct: 0,
+      cashTenderedPkr: '',
+      reelPaused: false,
       search: '',
       category: 'ALL',
       selectedVarietyByDish: {},
@@ -658,8 +750,56 @@
       document.getElementById('badge-kot').textContent = state.orders.filter(o => ['PLACED','GRILLING','READY'].includes(o.status)).length;
     }
 
+    const PAPER_SIZE_META = {
+      '58mm': { label: '58mm Thermal', pageCss: '58mm auto', margin: '2mm' },
+      '76mm': { label: '76mm Thermal', pageCss: '76mm auto', margin: '2mm' },
+      '80mm': { label: '80mm Thermal', pageCss: '80mm auto', margin: '3mm' },
+      'A5':   { label: 'A5 Half Page', pageCss: 'A5 portrait', margin: '8mm' },
+      'A4':   { label: 'A4 Full Page', pageCss: 'A4 portrait', margin: '10mm' }
+    };
+
+    function getActivePaperSize() {
+      const sz = state.config.printerPaperSize || '80mm';
+      return PAPER_SIZE_META[sz] ? sz : '80mm';
+    }
+
+    window.setPrinterPaperSize = (size) => {
+      if (!PAPER_SIZE_META[size]) return;
+      state.config.printerPaperSize = size;
+      saveAll();
+      const headerSel = document.getElementById('header-paper-size');
+      if (headerSel) headerSel.value = size;
+      showToast(`Printer paper size set to ${PAPER_SIZE_META[size].label}`);
+      render();
+    };
+
+    function normalizeWhatsAppPhone(raw) {
+      let digits = String(raw || '').replace(/\D/g, '');
+      if (!digits) return '';
+      if (digits.startsWith('00')) digits = digits.slice(2);
+      else if (digits.startsWith('0') && digits.length === 11) digits = '92' + digits.slice(1);
+      else if (digits.length === 10 && digits.startsWith('3')) digits = '92' + digits;
+      return digits.length >= 10 && digits.length <= 15 ? digits : '';
+    }
+
+    function buildWhatsAppUrl(phone, message) {
+      const clean = normalizeWhatsAppPhone(phone);
+      if (!clean) return '';
+      return `https://wa.me/${clean}?text=${encodeURIComponent(message || '')}`;
+    }
+
     function printDocument(html) {
+      const sz = getActivePaperSize();
+      const meta = PAPER_SIZE_META[sz];
+      let pageStyle = document.getElementById('dynamic-page-size');
+      if (!pageStyle) {
+        pageStyle = document.createElement('style');
+        pageStyle.id = 'dynamic-page-size';
+        document.head.appendChild(pageStyle);
+      }
+      pageStyle.textContent = `@media print { @page { size: ${meta.pageCss}; margin: ${meta.margin}; } }`;
       const area = document.getElementById('print-area');
+      area.className = `paper-${sz}`;
       area.innerHTML = html;
       window.print();
     }
@@ -668,7 +808,7 @@
       const rows = order.lines.map(l => `<tr><td style="font-weight:bold;padding:4px 8px 4px 0;">${l.qty}x</td><td style="padding:4px 0;">${escapeHtml(l.name)}</td></tr>`).join('');
       printDocument(`
         <h2 style="text-align:center;margin:0;">OAK &amp; SMOKE HASILPUR</h2>
-        <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px;">KITCHEN ORDER TICKET (KOT)</div>
+        <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px;">KITCHEN ORDER TICKET (KOT · ${escapeHtml(getActivePaperSize())})</div>
         <div><strong>Order:</strong> ${escapeHtml(order.orderNumber)}</div>
         <div><strong>Type:</strong> ${escapeHtml(order.orderType)} ${order.tableLabel ? '· ' + escapeHtml(order.tableLabel) : ''}</div>
         <div><strong>Time:</strong> ${new Date(order.createdAt).toLocaleString()}</div>
@@ -695,9 +835,10 @@
       const taxPct = Number(order.taxPercent || 0);
       const taxName = escapeHtml(order.taxLabel || 'Tax');
       const hasAdjustments = disc > 0 || srv > 0 || deliv > 0 || tax > 0;
+      const publicPhone = escapeHtml(state.config.restaurantPhoneNumber || '+923064621122');
       printDocument(`
         <h2 style="text-align:center;margin:0;">OAK &amp; SMOKE RESTAURANT</h2>
-        <div style="text-align:center;font-size:12px;">Hasilpur, Pakistan · Authentic Karahi &amp; Smoked BBQ</div>
+        <div style="text-align:center;font-size:12px;">Hasilpur, Pakistan · Helpline: ${publicPhone}</div>
         <div style="text-align:center;font-weight:bold;border-bottom:2px solid #000;padding:6px 0;margin-bottom:8px;">CUSTOMER BILL INVOICE</div>
         <div><strong>Bill #:</strong> ${escapeHtml(order.orderNumber)}</div>
         <div><strong>Type:</strong> ${escapeHtml(order.orderType)} ${order.tableLabel ? '· ' + escapeHtml(order.tableLabel) : ''}</div>
@@ -718,7 +859,7 @@
           <span>${fmtPkr(order.totalPkr)}</span>
         </div>
         <hr/>
-        <div style="text-align:center;font-size:11px;">Thank you for dining at Oak &amp; Smoke Hasilpur!</div>
+        <div style="text-align:center;font-size:11px;">Thank you for dining at Oak &amp; Smoke Hasilpur! · Call/WhatsApp: ${publicPhone}</div>
       `);
     }
 
@@ -780,7 +921,7 @@
                 ${state.orderType === 'DINE_IN' ? `
                   <button class="btn-copper btn-sm" style="padding:8px 14px;" onclick="openPosTablePickerModal()">🪑 ${escapeHtml(state.tableLabel)} ▾</button>
                 ` : ''}
-                <input style="flex:1;min-width:170px;" placeholder="🔍 Search dish..." value="${escapeHtml(state.search)}" oninput="state.search=this.value;render()" />
+                <input id="pos-search-input" style="flex:1;min-width:170px;" placeholder="🔍 Search dish... (Press / or F2)" value="${escapeHtml(state.search)}" oninput="state.search=this.value;render()" />
               </div>
 
               ${state.orderType === 'COD_DELIVERY' ? `
@@ -790,11 +931,19 @@
                 </div>
               ` : ''}
 
-              <div class="chip-row" style="margin-top:8px;margin-bottom:0;">
-                <button class="chip ${state.category === 'ALL' ? 'active' : ''}" onclick="state.category='ALL';render()">All</button>
-                ${state.categories.map(c => `
-                  <button class="chip ${state.category === c.code ? 'active' : ''}" onclick="state.category='${escapeHtml(c.code)}';render()">${escapeHtml(c.label)}</button>
-                `).join('')}
+              <div class="cat-front-grid">
+                <button class="cat-tile ${state.category === 'ALL' ? 'active' : ''}" onclick="state.category='ALL';render()">
+                  <span class="cat-name">All Menu</span>
+                  <span class="cat-count">${state.menu.filter(d => d.available).length} dishes</span>
+                </button>
+                ${state.categories.map(c => {
+                  const cnt = state.menu.filter(d => d.available && d.category === c.code).length;
+                  return `
+                    <button class="cat-tile ${state.category === c.code ? 'active' : ''}" onclick="state.category='${escapeHtml(c.code)}';render()">
+                      <span class="cat-name">${escapeHtml(c.label)}</span>
+                      <span class="cat-count">${cnt} dish${cnt === 1 ? '' : 'es'}</span>
+                    </button>`;
+                }).join('')}
               </div>
             </div>
 
@@ -827,13 +976,13 @@
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <div>
                 <h2 style="color:var(--amber);margin:0;">Order Ticket</h2>
-                <div class="muted">${state.orderType === 'DINE_IN' ? 'Dine-In · ' + escapeHtml(state.tableLabel) : state.orderType}</div>
+                <div class="muted">${state.orderType === 'DINE_IN' ? 'Dine-In · ' + escapeHtml(state.tableLabel) : state.orderType} · 🖨 ${escapeHtml(getActivePaperSize())}</div>
               </div>
-              ${lines.length ? `<button class="btn-sm btn-danger" onclick="state.posCart={};render()">Clear</button>` : ''}
+              ${lines.length ? `<button class="btn-sm btn-danger" onclick="state.posCart={};state.cashTenderedPkr='';render()">Clear</button>` : ''}
             </div>
 
             <div class="ticket-items">
-              ${lines.length === 0 ? `<div class="muted" style="padding:28px 0;text-align:center;">Tap any dish variety on the left to add it in 1 click.</div>` : lines.map(l => `
+              ${lines.length === 0 ? `<div class="muted" style="padding:28px 0;text-align:center;">Click any dish variety on the left to add it in 1 click.</div>` : lines.map(l => `
                 <div class="ticket-line">
                   <div>
                     <div style="font-weight:700;font-size:13px;">${escapeHtml(l.name)}</div>
@@ -876,9 +1025,36 @@
               </div>
             </div>
 
+            ${lines.length > 0 ? (() => {
+              const tendered = Number(state.cashTenderedPkr || 0);
+              const change = tendered > 0 ? tendered - totalPkr : 0;
+              return `
+                <div class="cash-calc-box">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <span class="muted" style="font-size:12px;font-weight:700;">💵 Cash Received</span>
+                    <input type="number" min="0" placeholder="PKR" style="max-width:120px;padding:5px 8px;text-align:right;" value="${escapeHtml(state.cashTenderedPkr)}" oninput="state.cashTenderedPkr=this.value;render()" />
+                  </div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    <button class="btn-sm" style="flex:1;padding:4px 6px;font-size:11px;" onclick="state.cashTenderedPkr='${totalPkr}';render()">Exact</button>
+                    ${[500, 1000, 2000, 5000].map(amt => `
+                      <button class="btn-sm" style="flex:1;padding:4px 6px;font-size:11px;" onclick="state.cashTenderedPkr='${amt}';render()">${amt}</button>
+                    `).join('')}
+                  </div>
+                  ${tendered > 0 ? `
+                    <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:${change >= 0 ? 'var(--green)' : 'var(--red)'};">
+                      <span>${change >= 0 ? 'Change to Return' : 'Short by'}</span>
+                      <span>${fmtPkr(Math.abs(change))}</span>
+                    </div>
+                  ` : ''}
+                </div>`;
+            })() : ''}
+
             <button class="btn-primary" style="width:100%;padding:13px;font-size:15px;" ${lines.length === 0 ? 'disabled' : ''} onclick="submitPosOrder()">
               🔥 ${navigator.onLine ? 'Send Order & Print' : 'Save Offline & Print'}
             </button>
+            <div class="kbd-hint">
+              <kbd>/</kbd> Search · <kbd>Ctrl+Enter</kbd> Send Order · <kbd>F8</kbd> End Day
+            </div>
           </div>
         </div>
       `;
@@ -949,6 +1125,44 @@
           <div class="kpi"><div class="muted">Operating Expenses</div><div class="val" style="color:var(--red);">${fmtPkr(totalExpenses)}</div><div class="muted">${state.expenses.length} entries</div></div>
           <div class="kpi"><div class="muted">Net Profit</div><div class="val" style="color:${netProfit>=0?'var(--green)':'var(--red)'};">${fmtPkr(netProfit)}</div><div class="muted">Live PC Ledger</div></div>
           <div class="kpi"><div class="muted">Active Orders / Tables</div><div class="val">${activeOrders} / ${state.tables.length}</div><div class="muted">25-Table Floor</div></div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;border-color:var(--copper);background:linear-gradient(135deg,rgba(209,107,58,0.12),var(--surface));">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+              <h3 style="margin:0;color:var(--amber);">🌙 End-of-Day Closing &amp; Owner WhatsApp Report</h3>
+              <div class="muted">Sends today's complete sales, expenses, vendor credit &amp; net profit directly to Owner's private WhatsApp (${escapeHtml(state.config.ownerWhatsAppNumber || '+923070666586')}).</div>
+            </div>
+            <button class="btn-copper" onclick="openEndDayModal()">🌙 End Day · Send Report on WhatsApp</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;border-color:rgba(76,175,121,0.55);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;color:var(--green);">📞 Restaurant &amp; Owner Mobile Numbers + Printer Size (Owner Control)</h3>
+              <div class="muted">Customers ONLY see the Restaurant mobile number. Owner's private WhatsApp is hidden from customers and used only for End Day reports.</div>
+            </div>
+            <button class="btn-green btn-sm" onclick="saveOwnerContactAndPrinter()">Save Numbers &amp; Printer Size</button>
+          </div>
+          <div class="input-grid">
+            <div>
+              <label class="muted" style="font-size:11px;display:block;margin-bottom:4px;">Restaurant Mobile Number (Shown to Customers &amp; Bills)</label>
+              <input id="cfg-rest-phone" placeholder="+923064621122" value="${escapeHtml(state.config.restaurantPhoneNumber || '+923064621122')}" />
+            </div>
+            <div>
+              <label class="muted" style="font-size:11px;display:block;margin-bottom:4px;">Owner Private WhatsApp (Hidden — End Day Report Only)</label>
+              <input id="cfg-owner-wa" placeholder="+923070666586" value="${escapeHtml(state.config.ownerWhatsAppNumber || '+923070666586')}" />
+            </div>
+            <div>
+              <label class="muted" style="font-size:11px;display:block;margin-bottom:4px;">Laptop Printer Paper Size (KOT, Bills &amp; Reports)</label>
+              <select id="cfg-paper-size">
+                ${Object.entries(PAPER_SIZE_META).map(([k, m]) => `
+                  <option value="${k}" ${getActivePaperSize() === k ? 'selected' : ''}>${escapeHtml(m.label)}</option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="card" style="margin-bottom:16px;">
@@ -1525,18 +1739,80 @@
                 ${isTableMode ? `<button class="btn-sm btn-danger" onclick="setCustomerTable('')">Switch to Delivery</button>` : ''}
               </div>
             </div>
+            ${(() => {
+              const pubPhone = state.config.restaurantPhoneNumber || '+923064621122';
+              const pubWaUrl = buildWhatsAppUrl(pubPhone, 'Assalam-o-Alaikum Oak & Smoke Hasilpur! I have a question about the menu/order.');
+              const cleanTel = normalizeWhatsAppPhone(pubPhone);
+              const reelDishes = state.menu.filter(d => d.available);
+              const reelLoop = reelDishes.length > 1 ? [...reelDishes, ...reelDishes] : reelDishes;
+              return `
+                <div style="margin-bottom:12px;padding:10px 14px;border-radius:12px;border:1px solid rgba(76,175,121,0.45);background:rgba(76,175,121,0.08);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                  <div>
+                    <strong style="color:var(--green);">📞 Restaurant Helpline: ${escapeHtml(pubPhone)}</strong>
+                    <div class="muted" style="font-size:12px;">Order help, takeaway pickup &amp; table reservations</div>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    ${pubWaUrl ? `<a class="btn btn-sm" style="border-color:var(--green);color:var(--green);text-decoration:none;" href="${pubWaUrl}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
+                    ${cleanTel ? `<a class="btn btn-sm" style="border-color:var(--amber);color:var(--amber);text-decoration:none;" href="tel:+${cleanTel}">📞 Call Restaurant</a>` : ''}
+                  </div>
+                </div>
+                ${reelDishes.length ? `
+                  <div class="dish-reel-card">
+                    <div class="dish-reel-header">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <span class="reel-live-dot" style="${state.reelPaused ? 'animation:none;opacity:0.4;' : ''}"></span>
+                        <strong style="font-size:12px;color:var(--amber);letter-spacing:0.4px;">LIVE DISH REEL · ALL ${reelDishes.length} DISHES (CLICK ANY DISH TO ORDER)</strong>
+                      </div>
+                      <button class="btn-sm" onclick="toggleDishReel()">${state.reelPaused ? '▶ Play' : '⏸ Pause'}</button>
+                    </div>
+                    <div class="dish-reel-viewport">
+                      <div class="dish-reel-track ${state.reelPaused ? 'paused' : ''}">
+                        ${reelLoop.map(dish => {
+                          const minPrice = Math.min(...dish.varieties.map(v => v.price));
+                          const inCartQty = dish.varieties.reduce((s, v) => s + (state.custCart[cartKey(dish.id, v.label)] || 0), 0);
+                          const firstKey = cartKey(dish.id, dish.varieties[0].label);
+                          return `
+                            <div class="reel-slide ${inCartQty > 0 ? 'in-cart' : ''}" onclick="openDishQuickSelectModal('${escapeHtml(dish.id)}')">
+                              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                                <span class="pill amber" style="font-size:10px;padding:2px 7px;">${escapeHtml(catLabel(dish.category))}</span>
+                                ${inCartQty > 0 ? `<span class="pill online" style="font-size:10px;padding:2px 7px;">${inCartQty} in cart</span>` : (dish.special ? `<span class="pill offline" style="font-size:10px;padding:2px 7px;">★ HOT</span>` : '')}
+                              </div>
+                              <div>
+                                <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(dish.name)}</div>
+                                <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(dish.desc)}</div>
+                              </div>
+                              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                                <span class="price" style="font-size:13px;">From ${fmtPkr(minPrice)}</span>
+                                <button class="btn-sm btn-primary" style="padding:4px 9px;font-size:11px;" onclick="event.stopPropagation();updateCart('custCart','${escapeHtml(firstKey)}',1)">+ Add</button>
+                              </div>
+                            </div>`;
+                        }).join('')}
+                      </div>
+                    </div>
+                  </div>
+                ` : ''}
+              `;
+            })()}
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
               <div>
                 <h2>Oak &amp; Smoke Digital Menu (Hasilpur)</h2>
                 <div class="muted">Authentic Pakistani Karahi, Smoked BBQ &amp; Platters · Choose from 4 varieties per dish · ${isTableMode ? 'Direct Table Dine-In' : 'Cash on Delivery'}</div>
               </div>
-              <input style="max-width:260px;" placeholder="Search menu..." value="${escapeHtml(state.custSearch)}" oninput="state.custSearch=this.value;render()" />
+              <input id="cust-search-input" style="max-width:260px;" placeholder="Search menu... (Press /)" value="${escapeHtml(state.custSearch)}" oninput="state.custSearch=this.value;render()" />
             </div>
-            <div class="chip-row">
-              <button class="chip ${state.custCategory === 'ALL' ? 'active' : ''}" onclick="state.custCategory='ALL';render()">All Menu</button>
-              ${state.categories.map(c => `
-                <button class="chip ${state.custCategory === c.code ? 'active' : ''}" onclick="state.custCategory='${escapeHtml(c.code)}';render()">${escapeHtml(c.label)}</button>
-              `).join('')}
+            <div class="cat-front-grid">
+              <button class="cat-tile ${state.custCategory === 'ALL' ? 'active' : ''}" onclick="state.custCategory='ALL';render()">
+                <span class="cat-name">All Menu</span>
+                <span class="cat-count">${state.menu.filter(d => d.available).length} dishes</span>
+              </button>
+              ${state.categories.map(c => {
+                const cnt = state.menu.filter(d => d.available && d.category === c.code).length;
+                return `
+                  <button class="cat-tile ${state.custCategory === c.code ? 'active' : ''}" onclick="state.custCategory='${escapeHtml(c.code)}';render()">
+                    <span class="cat-name">${escapeHtml(c.label)}</span>
+                    <span class="cat-count">${cnt} dish${cnt === 1 ? '' : 'es'}</span>
+                  </button>`;
+              }).join('')}
             </div>
             <div class="dish-list">
               ${visibleMenu.map(dish => {
@@ -1718,6 +1994,7 @@
       state.deliveryAddress = '';
       state.notes = '';
       state.posDiscountPct = 0;
+      state.cashTenderedPkr = '';
       saveAll();
       render();
       openPostOrderModal(order);
@@ -2163,6 +2440,144 @@
       saveAll();
       showToast('App Control, Loyalty & Discount settings saved!');
       render();
+    };
+
+    window.saveOwnerContactAndPrinter = () => {
+      const restPhone = (document.getElementById('cfg-rest-phone')?.value || '').trim().slice(0, 24);
+      const ownerWa = (document.getElementById('cfg-owner-wa')?.value || '').trim().slice(0, 24);
+      const paperSz = (document.getElementById('cfg-paper-size')?.value || '80mm').trim();
+      if (!restPhone || !ownerWa) {
+        showToast('Enter both Restaurant Mobile Number and Owner Private WhatsApp.');
+        return;
+      }
+      state.config.restaurantPhoneNumber = restPhone;
+      state.config.ownerWhatsAppNumber = ownerWa;
+      if (PAPER_SIZE_META[paperSz]) state.config.printerPaperSize = paperSz;
+      saveAll();
+      const headerSel = document.getElementById('header-paper-size');
+      if (headerSel) headerSel.value = getActivePaperSize();
+      showToast('Mobile numbers & printer paper size updated!');
+      render();
+    };
+
+    window.toggleDishReel = () => {
+      state.reelPaused = !state.reelPaused;
+      render();
+    };
+
+    window.openDishQuickSelectModal = (dishId) => {
+      const dish = state.menu.find(d => d.id === dishId);
+      if (!dish) return;
+      openModal(`
+        <div style="display:flex;justify-content:space-between;align-items:start;gap:10px;">
+          <div>
+            <span class="pill amber">${escapeHtml(catLabel(dish.category))}</span>
+            <h2 style="margin:6px 0 4px;color:var(--amber);">${escapeHtml(dish.name)}</h2>
+            <p class="muted" style="margin:0 0 12px;">${escapeHtml(dish.desc)}</p>
+          </div>
+          <button class="btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${dish.varieties.map(v => {
+            const k = cartKey(dish.id, v.label);
+            const q = state.custCart[k] || 0;
+            return `
+              <div class="ticket-line">
+                <div>
+                  <strong>${escapeHtml(v.label)}</strong>
+                  <div class="price">${fmtPkr(v.price)}</div>
+                </div>
+                <div class="qty-controls">
+                  ${q > 0 ? `<button class="btn-sm" onclick="updateCart('custCart','${escapeHtml(k)}',-1);openDishQuickSelectModal('${escapeHtml(dish.id)}')">−</button><strong>${q}</strong>` : ''}
+                  <button class="btn-sm btn-primary" onclick="updateCart('custCart','${escapeHtml(k)}',1);openDishQuickSelectModal('${escapeHtml(dish.id)}')">+ Add</button>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+        <div style="text-align:right;margin-top:14px;">
+          <button class="btn-green" onclick="closeModal()">Done</button>
+        </div>
+      `);
+    };
+
+    function computeTodayClosingSummary() {
+      const key = todayKey();
+      const todayOrders = state.orders.filter(o => new Date(o.createdAt).toISOString().startsWith(key));
+      const paidOrders = todayOrders.filter(o => o.status !== 'CANCELLED');
+      const dineIn = paidOrders.filter(o => o.orderType === 'DINE_IN').length;
+      const takeaway = paidOrders.filter(o => o.orderType === 'TAKEAWAY').length;
+      const delivery = paidOrders.filter(o => o.orderType === 'COD_DELIVERY').length;
+      const grossSales = paidOrders.reduce((s, o) => s + Number(o.totalPkr || 0), 0);
+      const todayExpenses = state.expenses.filter(e => (e.dateKey || key).startsWith(key));
+      const totalExpenses = todayExpenses.reduce((s, e) => s + Number(e.amountPkr || 0), 0);
+      const unpaidCredit = todayExpenses.filter(e => e.paymentStatus === 'CREDIT' || e.paymentStatus === 'PARTIAL').reduce((s, e) => s + Number(e.amountPkr || 0), 0);
+      const netProfit = grossSales - totalExpenses;
+      return { key, totalOrders: paidOrders.length, dineIn, takeaway, delivery, grossSales, todayExpenses, totalExpenses, unpaidCredit, netProfit };
+    }
+
+    window.openEndDayModal = () => {
+      const s = computeTodayClosingSummary();
+      const ownerWa = state.config.ownerWhatsAppNumber || '+923070666586';
+      openModal(`
+        <h2 style="margin-top:0;color:var(--amber);">🌙 End-of-Day Closing Report (${escapeHtml(s.key)})</h2>
+        <p class="muted" style="margin-top:0;">Review today's laptop counter closing and send directly to the Owner's private WhatsApp.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+          <div class="kpi" style="padding:10px;"><div class="muted">Gross Sales</div><div class="val" style="font-size:18px;">${fmtPkr(s.grossSales)}</div><div class="muted">${s.totalOrders} orders (D:${s.dineIn} · T:${s.takeaway} · C:${s.delivery})</div></div>
+          <div class="kpi" style="padding:10px;"><div class="muted">Net Profit</div><div class="val" style="font-size:18px;color:${s.netProfit>=0?'var(--green)':'var(--red)'};">${fmtPkr(s.netProfit)}</div><div class="muted">Expenses: ${fmtPkr(s.totalExpenses)}</div></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div>
+            <label class="muted" style="font-size:11px;display:block;margin-bottom:4px;">Owner Private WhatsApp (Hidden from Customers)</label>
+            <input id="endday-owner-wa" value="${escapeHtml(ownerWa)}" placeholder="+923070666586" />
+          </div>
+          <div>
+            <label class="muted" style="font-size:11px;display:block;margin-bottom:4px;">Closing Notes / Cash Drawer Balance (Optional)</label>
+            <input id="endday-notes" placeholder="e.g. Cash drawer balanced &amp; verified by counter manager" />
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+            <input type="checkbox" id="endday-close-store" style="width:auto;" /> Mark restaurant CLOSED after sending report
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          <button style="flex:1;" onclick="printFinancialReportOffline('DAILY')">🖨 Print Closing (${escapeHtml(getActivePaperSize())})</button>
+          <button class="btn-green" style="flex:1.4;" onclick="sendEndDayToOwnerWhatsApp()">📲 Send to Owner WhatsApp</button>
+        </div>
+        <div style="text-align:right;margin-top:10px;"><button onclick="closeModal()">Cancel</button></div>
+      `);
+    };
+
+    window.sendEndDayToOwnerWhatsApp = () => {
+      const phoneInput = (document.getElementById('endday-owner-wa')?.value || state.config.ownerWhatsAppNumber || '+923070666586').trim();
+      const notes = (document.getElementById('endday-notes')?.value || '').trim();
+      const closeStore = Boolean(document.getElementById('endday-close-store')?.checked);
+      const clean = normalizeWhatsAppPhone(phoneInput);
+      if (!clean) {
+        showToast('Enter a valid Owner WhatsApp number (e.g. +923070666586).');
+        return;
+      }
+      state.config.ownerWhatsAppNumber = phoneInput.slice(0, 24);
+      if (closeStore) state.config.storeOpen = false;
+      saveAll();
+      const s = computeTodayClosingSummary();
+      const expLines = s.todayExpenses.slice(0, 8).map(e => `• ${e.title}: ${fmtPkr(e.amountPkr)} (${e.paymentStatus || 'PAID'}${e.vendorName ? ' · ' + e.vendorName : ''})`).join('\n');
+      const reportText = [
+        `*OAK & SMOKE RESTAURANT HASILPUR*`,
+        `*END OF DAY CLOSING REPORT* (${s.key})`,
+        `────────────────────`,
+        `• Orders: ${s.totalOrders} (Dine-In: ${s.dineIn} | Takeaway: ${s.takeaway} | Delivery: ${s.delivery})`,
+        `• *Gross Sales:* ${fmtPkr(s.grossSales)}`,
+        `• *Total Expenses:* ${fmtPkr(s.totalExpenses)}`,
+        `• *NET PROFIT:* ${fmtPkr(s.netProfit)}`,
+        s.unpaidCredit > 0 ? `• *Unpaid Vendor Credit:* ${fmtPkr(s.unpaidCredit)}` : '',
+        expLines ? `\n*Expenses Breakdown:*\n${expLines}` : '',
+        notes ? `\n*Closing Notes:* ${notes}` : '',
+        `\nSent from Oak & Smoke Laptop POS Software`
+      ].filter(Boolean).join('\n');
+      const waUrl = buildWhatsAppUrl(clean, reportText);
+      window.open(waUrl, '_blank', 'noopener');
+      closeModal();
+      render();
+      showToast('End-of-Day report opened in Owner WhatsApp!');
     };
 
     window.fillFourVarietiesAll = () => {
@@ -2612,11 +3027,45 @@
       });
     });
 
-    // PC PWA Installation (beforeinstallprompt) + fallback guide
+    // PC / Mobile PWA Installation: hide install prompts once installed, keep only small Share QR button
     let deferredInstallPrompt = null;
+    function isAppAlreadyInstalled() {
+      const standaloneMedia = window.matchMedia && (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+        window.matchMedia('(display-mode: minimal-ui)').matches
+      );
+      const iosStandalone = window.navigator && window.navigator.standalone === true;
+      const markedInstalled = localStorage.getItem('oak_smoke_pwa_installed') === '1';
+      return Boolean(standaloneMedia || iosStandalone || markedInstalled);
+    }
+
+    function applyInstalledInstallButtonsUi() {
+      const installBtn = document.getElementById('install-pc-btn');
+      const downloadBtn = document.getElementById('download-app-btn');
+      const installHint = document.getElementById('nav-install-hint');
+      if (isAppAlreadyInstalled()) {
+        if (installBtn) installBtn.style.display = 'none';
+        if (installHint) installHint.style.display = 'none';
+        if (downloadBtn) {
+          downloadBtn.className = 'btn-sm';
+          downloadBtn.textContent = '▣ Share QR';
+          downloadBtn.title = 'Share Oak & Smoke App QR Code with others';
+        }
+      }
+    }
+    applyInstalledInstallButtonsUi();
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
+    });
+
+    window.addEventListener('appinstalled', () => {
+      localStorage.setItem('oak_smoke_pwa_installed', '1');
+      deferredInstallPrompt = null;
+      applyInstalledInstallButtonsUi();
+      showToast('Oak & Smoke installed! Use Share QR anytime to invite others.');
     });
 
     document.getElementById('install-pc-btn').addEventListener('click', async () => {
@@ -2624,7 +3073,9 @@
         deferredInstallPrompt.prompt();
         const choice = await deferredInstallPrompt.userChoice;
         if (choice.outcome === 'accepted') {
-          showToast('Oak & Smoke is installing on your PC!');
+          localStorage.setItem('oak_smoke_pwa_installed', '1');
+          applyInstalledInstallButtonsUi();
+          showToast('Oak & Smoke is installing on your device!');
         }
         deferredInstallPrompt = null;
       } else {
@@ -3044,6 +3495,39 @@
         closeGate();
       });
     })();
+
+    // Sync header printer paper size selector + Laptop Keyboard Shortcuts
+    const initialPaperSel = document.getElementById('header-paper-size');
+    if (initialPaperSel) initialPaperSel.value = getActivePaperSize();
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape') {
+        closeModal();
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        openEndDayModal();
+        return;
+      }
+      if ((e.key === '/' && !inField) || e.key === 'F2') {
+        const searchEl = document.getElementById(state.portal === 'customer' ? 'cust-search-input' : 'pos-search-input');
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.select();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && state.portal === 'pos') {
+        if (Object.keys(state.posCart).length > 0) {
+          e.preventDefault();
+          submitPosOrder();
+        }
+      }
+    });
 
     applyTableFromUrl();
     // On page load, ring for any unaccepted order placed in the last 3 minutes
